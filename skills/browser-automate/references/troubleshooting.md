@@ -1,5 +1,44 @@
 # Troubleshooting
 
+## Extension MCP server is missing
+
+- Run `./install.sh` from the repository.
+- Restart Cursor after the installer updates `~/.cursor/mcp.json`.
+- Check that `browser-automate` is enabled in Cursor MCP settings.
+
+## Extension is disconnected
+
+- Keep normal Google Chrome running.
+- Open `chrome://extensions` and confirm **Browser Automate Bridge** is enabled.
+- If extension code or the pairing token changed, click **Reload** on the extension.
+- Run `npm run setup` again only when config is missing; use `-- --rotate` only when intentionally rotating the token.
+
+## Tab is listed but disabled
+
+Open the target tab and click the Browser Automate extension icon. The badge must say **ON**. Tools cannot bypass this user gesture.
+
+## Tab says another debugger is attached
+
+Chrome DevTools or another debugging extension can conflict with `chrome.debugger`. Close DevTools for that tab, toggle Browser Automate OFF and ON, then retry.
+
+## Element ref is stale
+
+Take a new `browser_snapshot`. Refs are regenerated after page navigation and dynamic UI changes.
+
+## Upload fails
+
+- Confirm the ref belongs to an `<input type="file">`.
+- Use an absolute local path.
+- Confirm the user explicitly named the file.
+
+## Pairing reset
+
+Run `npm run setup -- --rotate`, reload the unpacked extension, and restart Cursor.
+
+## Legacy cloned-profile workflow
+
+The sections below apply only to the fallback workflow.
+
 ## Login page still appears
 
 - You are in Playwright MCP's empty profile, not the clone. Close it and use CDP against the session port from `launch_profile_chrome.sh`.

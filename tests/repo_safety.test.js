@@ -6,6 +6,7 @@ const { execSync } = require("child_process");
 
 const root = path.join(__dirname, "..");
 const scripts = path.join(root, "skills/browser-automate/scripts");
+const extension = path.join(root, "extension");
 
 describe("repo safety", () => {
   it("cleanup.sh does not use pkill -f", () => {
@@ -38,5 +39,29 @@ describe("repo safety", () => {
   it("rejects non-http start URLs", () => {
     const cmd = `source "${path.join(scripts, "session_common.sh")}" && validate_start_url 'file:///etc/passwd'`;
     assert.throws(() => execSync(`bash -c '${cmd}'`, { stdio: "pipe" }), /http or https/);
+  });
+
+  it("does not request cookie or browsing-history permissions", () => {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(extension, "manifest.json"), "utf8")
+    );
+    assert.equal(manifest.permissions.includes("cookies"), false);
+    assert.equal(manifest.permissions.includes("history"), false);
+    assert.deepEqual(manifest.host_permissions, ["http://127.0.0.1/*"]);
+  });
+
+  it("keeps generated extension pairing config out of git", () => {
+    const ignore = fs.readFileSync(path.join(root, ".gitignore"), "utf8");
+    assert.match(ignore, /^extension\/config\.js$/m);
+    const example = fs.readFileSync(path.join(extension, "config.example.js"), "utf8");
+    assert.doesNotMatch(example, /[a-f0-9]{32,}/i);
+  });
+
+  it("requires tab opt-in and blocks password fields", () => {
+    const worker = fs.readFileSync(path.join(extension, "service-worker.js"), "utf8");
+    assert.match(worker, /Tab is not enabled/);
+    assert.match(worker, /password-blocked/);
+    assert.match(worker, /requiresConfirmation/);
+    assert.doesNotMatch(worker, /chrome\.cookies/);
   });
 });

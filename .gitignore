@@ -2,3 +2,4 @@ node_modules/
 .DS_Store
 *.png
 .playwright-mcp/
+extension/config.js

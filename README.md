@@ -1,56 +1,75 @@
 # browser-automate-skill
 
-An agent skill for Claude Code and Cursor. It drives **your real, signed-in Google Chrome profile** with Playwright on macOS, using a private temp copy of login state and a loopback CDP port.
+Control explicitly approved tabs in your **real, signed-in Chrome** from Cursor. The primary path is a Manifest V3 extension connected to a loopback-only MCP server. It shares the browser's existing login state without copying or exposing cookies.
+
+```text
+Cursor browser tools → local MCP bridge → Chrome extension → enabled tab
+```
+
+The toolbar icon is the authorization boundary. A tab is unavailable until the user clicks the extension icon and its badge shows **ON**. The previous temporary-profile Playwright workflow remains available as a fallback.
 
 ## Install
 
 ```bash
 git clone https://github.com/gokulnathan66/browser-automate-skill.git
 cd browser-automate-skill
-npm ci
 ./install.sh
 ```
 
-Requirements: macOS, Google Chrome, Node 18+, Python 3. Playwright is pinned in `package.json` (run `npm ci` from the repo root).
+Requirements: macOS, Google Chrome 116+, Cursor, Node 18+, and Chrome Developer mode.
+
+The installer installs dependencies, generates a private pairing token, configures Cursor's `browser-automate` MCP server without removing existing servers, and links the skill.
+
+One Chrome step remains manual:
+
+1. Open `chrome://extensions`.
+2. Enable **Developer mode**.
+3. Click **Load unpacked** and choose this repository's `extension/` folder.
+4. Pin **Browser Automate Bridge**.
+5. Restart Cursor.
 
 ## Use
 
-```bash
-cd skills/browser-automate
-python3 scripts/list_profiles.py --site example.com
-scripts/launch_profile_chrome.sh "Default" "https://example.com/settings"   # background
-# note SESSION_ID=... and CDP port from output
-scripts/cleanup.sh --session <SESSION_ID>
-```
+1. Open the website in your normal Chrome profile.
+2. Confirm you are signed into the intended account.
+3. Click the extension icon for that tab and confirm the badge says **ON**.
+4. Ask Cursor to use `/browser-automate`.
 
-Stale sessions (>15 minutes) are removed on the next launch, or run `scripts/cleanup.sh --stale`.
+The server exposes status, tab listing, snapshots, clicks, fills, typing, selects, key presses, uploads, navigation, scrolling, and screenshots. Clicks can use stable DOM refs or screenshot-grounded CSS coordinates for custom controls and canvases. Refresh the snapshot or screenshot after page or modal changes.
 
 ## Safety (read this)
 
-- The clone holds **live session cookies** until cleanup.
-- CDP listens on **127.0.0.1** only, but any local process can control the signed-in window while the session is open.
-- Agents must **confirm with you** before Publish, pay, delete, message, apply, or security changes.
-- Verify the **visible username** on the site matches the account you intended.
+- The bridge listens on `127.0.0.1` only and requires a generated 256-bit token.
+- Only Chrome extension origins are accepted.
+- Every tab requires an explicit toolbar click.
+- Password fields are blocked; the extension exposes no cookie or password tools.
+- Coordinate clicks inspect the element under the point and apply the same dangerous-action guard as ref clicks.
+- Agents must confirm before Submit, Apply, Publish, Pay, Delete, Send, Logout, or security changes.
+- The agent must verify the visible username and page hostname before editing.
+
+Rotate the pairing token with `npm run setup -- --rotate`, then reload the extension and restart Cursor.
 
 ## Layout
 
-```
-skills/browser-automate/
-├── SKILL.md
-├── scripts/
-│   ├── launch_profile_chrome.sh
-│   ├── cleanup.sh
-│   ├── copy_chrome_login.py
-│   ├── list_profiles.py
-│   └── ...
-└── references/          # per-site editor notes
+```text
+extension/                 Manifest V3 extension
+bridge/                    Authenticated loopback WebSocket bridge
+mcp-server/                Cursor MCP tools
+scripts/                   Setup and Cursor configuration
+skills/browser-automate/   Agent workflow and legacy fallback
+tests/                     Security and protocol tests
 ```
 
 ## Tests
 
 ```bash
-npm test
+npm run check
+npm run test:extension   # headed Chromium extension-to-bridge smoke test
 ```
+
+## Legacy fallback
+
+The old workflow remains under `skills/browser-automate/scripts/`. It copies minimal login state into a private temporary Chrome profile. Use it only when the extension is unavailable and always run `cleanup.sh` afterwards.
 
 ## License
 
