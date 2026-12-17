@@ -3,7 +3,8 @@
   "name": "Browser Automate Bridge",
   "version": "0.1.0",
   "description": "Lets a local Cursor MCP server control http and https tabs in this Chrome profile.",
-  "minimum_chrome_version": "116",
+  "minimum_chrome_version": "125",
+  "options_page": "options.html",
   "permissions": [
     "activeTab",
     "alarms",

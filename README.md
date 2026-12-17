@@ -43,6 +43,20 @@ While the agent works on a tab, the page shows a frame, a banner, a pointer that
 
 Press **Stop** in the banner to block that tab. Only you can resume it, by clicking the extension icon.
 
+## Tools
+
+| Area | Tools (`browser_` prefix) |
+|---|---|
+| Read | `snapshot`, `get_text`, `find`, `screenshot`, `zoom` |
+| Act | `click`, `hover`, `drag`, `fill`, `type`, `select_option`, `press_key`, `scroll`, `upload`, `wait`, `dialog` |
+| Tabs | `tabs`, `tab_open`, `tab_close`, `tab_switch`, `navigate`, `resize` |
+| Debug | `console`, `network`, `javascript` (off by default) |
+| Record | `record` (GIF) |
+
+Requires Chrome 125 or later. Running JavaScript is off until you enable it in the extension's **Options** page. A script can read and change anything on a signed-in site and is not limited by the password block or confirmation prompts.
+
+Known limit: chat boxes that send on a plain Enter are not detected as risky.
+
 ## Safety (read this)
 
 - The bridge listens on `127.0.0.1` only and requires a generated 256-bit token.

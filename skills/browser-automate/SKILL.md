@@ -37,6 +37,10 @@ and viewport metadata to convert image pixels to CSS-viewport coordinates, then 
 
 Take a new snapshot after navigation, modal changes, or DOM updates because old refs can become stale.
 
+Other tools: `browser_get_text`, `browser_find`, `browser_hover`, `browser_drag`, `browser_zoom`, `browser_wait`, `browser_tab_open`, `browser_tab_close`, `browser_tab_switch`, `browser_resize`, `browser_dialog`, `browser_console`, `browser_network`, `browser_record`, and `browser_javascript` (only if the person enabled it; never work around it).
+
+Some chat boxes send on a plain Enter and are not detected. Confirm with the person before pressing Enter in a message box.
+
 ### 4. Confirmation boundary
 
 Filling fields, choosing suggested options, uploading a file the user named, saving a draft, and previewing are allowed within an authorized form-filling task.

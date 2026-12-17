@@ -42,6 +42,29 @@ const bridge = new ExtensionBridge(
   { requestTimeoutMs: 5000 }
 );
 const pageServer = http.createServer((request, response) => {
+  if (request.url === "/frame") {
+    response.writeHead(200, { "Content-Type": "text/html" });
+    response.end(`<p>Frame text</p><button onclick="this.textContent='Frame clicked'">Frame button</button>`);
+    return;
+  }
+  if (request.url === "/rich") {
+    response.writeHead(200, { "Content-Type": "text/html" });
+    response.end(`<!doctype html><title>Rich</title><body style="height:2000px">
+      <div style="height:220px"></div>
+      <div id="shadow"></div>
+      <div id="editor" contenteditable="true" aria-label="Editor" style="border:1px solid;min-height:20px"></div>
+      <input id="note" aria-label="Note"><input type="password" aria-label="Secret">
+      <form method="post"><input aria-label="Amount"><button>Save</button></form>
+      <button id="ask" onclick="document.querySelector('#out').textContent = 'answered ' + confirm('Sure?')">Ask</button>
+      <p id="out"></p>
+      <iframe id="frame" src="http://localhost:${pagePort}/frame"></iframe>
+      <script>
+        console.log("rich page ready");
+        document.querySelector("#shadow").attachShadow({ mode: "open" }).innerHTML =
+          "<button>Delete inside shadow</button><p>Inside shadow</p>";
+      </script>`);
+    return;
+  }
   if (request.url === "/strict") {
     response.writeHead(200, {
       "Content-Type": "text/html",
@@ -239,6 +262,74 @@ try {
   if ((await groupOf())?.title !== "Mine") throw new Error("The person's group was changed.");
   await end();
   if ((await groupOf())?.title !== "Mine") throw new Error("The person's group was removed.");
+
+  // --- reading and acting across frames, shadow roots and editors ---
+  await act("navigate", { url: `http://127.0.0.1:${pagePort}/rich` });
+  await page.waitForURL("**/rich");
+  await page.frameLocator("#frame").locator("button").waitFor();
+  const rich = await act("snapshot");
+  const control = (name) => {
+    const found = rich.controls.find((c) => c.name === name);
+    if (!found) throw new Error(`Missing control ${name}: ${rich.controls.map((c) => c.name)}`);
+    return found;
+  };
+  for (const text of ["Inside shadow", "Frame text"]) {
+    if (!rich.text.includes(text)) throw new Error(`Snapshot text lacks ${text}.`);
+  }
+  if (rich.text.includes("Agent is working here")) throw new Error("Overlay leaked into text.");
+
+  await act("fill", { ref: control("Editor").ref, value: "Hello" });
+  await act("type", { ref: control("Editor").ref, text: " world" });
+  if ((await page.locator("#editor").innerText()) !== "Hello world") throw new Error("Editor typing failed.");
+  await act("fill", { ref: control("Note").ref, value: "x" });
+  await act("press", { key: "Backspace" });
+  if ((await page.locator("#note").inputValue()) !== "") throw new Error("Backspace did nothing.");
+  await expectError(act("fill", { ref: control("Secret").ref, value: "p" }), /password-blocked/, "Password filled.");
+
+  await act("click", { ref: control("Frame button").ref });
+  const inFrame = page.frameLocator("#frame").locator("button");
+  if ((await inFrame.innerText()) !== "Frame clicked") throw new Error("Cross-origin click failed.");
+
+  // Coordinate and keyboard guards reach into shadow roots, frames and forms, on a scrolled page.
+  await page.evaluate(() => scrollTo(0, 200));
+  for (const selector of ["#shadow", "#frame"]) {
+    const box = await page.locator(selector).boundingBox();
+    const guardedPoint = await act("click", { x: box.x + 20, y: box.y + 12 });
+    if (selector === "#shadow" && !guardedPoint.requiresConfirmation) throw new Error("Shadow button unguarded.");
+  }
+  await act("click", { ref: control("Amount").ref });
+  if (!(await act("press", { key: "Enter" })).requiresConfirmation) throw new Error("Form Enter unguarded.");
+
+  const found = await act("find", { query: "frame button" });
+  if (found.matches.length !== 0 && found.matches[0].role !== "button") throw new Error("Find failed.");
+
+  // --- dialogs, tabs, logs, scripts ---
+  page.on("dialog", () => {}); // Stop Playwright dismissing it before the extension can.
+  const asked = await act("click", { ref: control("Ask").ref });
+  if (asked.dialog?.type !== "confirm") throw new Error(`No dialog: ${JSON.stringify(asked)}`);
+  if (!(await act("dialog", { accept: true })).requiresConfirmation) throw new Error("Dialog unguarded.");
+  await act("dialog", { accept: false });
+  await act("wait", { text: "answered false", ms: 3000 });
+
+  const logged = await act("console", { filter: "rich page" });
+  if (logged.console.length === 0) throw new Error("Console was not captured.");
+  const requests = await act("network", { filter: "/rich" });
+  if (requests.network.length === 0) throw new Error("Network was not captured.");
+
+  await expectError(act("javascript", { code: "1+1" }), /is off/, "JavaScript ran while off.");
+  await worker.evaluate(() => chrome.storage.local.set({ allowJavascript: true }));
+  if ((await act("javascript", { code: "1+1" })).value !== 2) throw new Error("JavaScript failed.");
+
+  const opened = await bridge.request("tab_open", { url: `http://127.0.0.1:${pagePort}/again` });
+  if ((await bridge.request("tab_close", { tabId: opened.tabId })).closed !== opened.tabId) {
+    throw new Error("Agent tab did not close.");
+  }
+  if (!(await act("tab_close")).requiresConfirmation) throw new Error("The person's tab closed unasked.");
+  const zoomed = await act("zoom", { x: 0, y: 0, width: 100, height: 100 });
+  const recorded = await act("frame");
+  if (zoomed.data.length < 100 || Buffer.from(recorded.data, "base64").readUInt32BE(16) > 800) {
+    throw new Error("Zoom or recording frame failed.");
+  }
 
   console.log(JSON.stringify({
     connected: true,

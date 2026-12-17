@@ -9,7 +9,16 @@
     upload: "Uploading",
     navigate: "Opening a page",
     snapshot: "Reading the page",
-    screenshot: "Reading the page"
+    screenshot: "Reading the page",
+    get_text: "Reading the page",
+    find: "Reading the page",
+    zoom: "Zooming",
+    hover: "Hovering",
+    drag: "Dragging",
+    wait: "Waiting",
+    resize: "Resizing the window",
+    tab_switch: "Switching tabs",
+    javascript: "Running a script"
   };
 
   function labelFor(action, params = {}) {

@@ -59,7 +59,10 @@ describe("repo safety", () => {
   });
 
   it("enables http tabs automatically and blocks password fields", () => {
-    const worker = fs.readFileSync(path.join(extension, "service-worker.js"), "utf8");
+    const lib = path.join(extension, "lib");
+    const worker = [path.join(extension, "service-worker.js"), ...fs.readdirSync(lib).map((f) => path.join(lib, f))]
+      .map((file) => fs.readFileSync(file, "utf8"))
+      .join("\n");
     assert.match(worker, /Only http and https pages can be controlled/);
     assert.match(worker, /enabledTabs\.add\(tab\.id\)/);
     assert.match(worker, /password-blocked/);
