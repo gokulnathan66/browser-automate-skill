@@ -9,6 +9,7 @@
     "alarms",
     "debugger",
     "storage",
+    "tabGroups",
     "tabs"
   ],
   "host_permissions": [

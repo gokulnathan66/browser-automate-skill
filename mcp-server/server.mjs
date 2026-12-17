@@ -68,7 +68,7 @@ browserTool(
   "browser_tabs",
   {
     description:
-      "List controllable Chrome tabs. A tab must show enabled=true before any action; the user enables it by clicking the Browser Automate extension icon in that tab.",
+      "List controllable Chrome tabs. Every http and https tab is controllable. If the user presses Stop on a tab, actions there fail until the user resumes it from the extension icon; do not work around it.",
     inputSchema: {},
     annotations: { readOnlyHint: true }
   },
@@ -79,7 +79,7 @@ browserTool(
   "browser_snapshot",
   {
     description:
-      "Read the visible text and interactive controls in an explicitly enabled Chrome tab. Returns short element refs used by other tools.",
+      "Read the visible text and interactive controls in a Chrome tab. Returns short element refs used by other tools.",
     inputSchema: { tabId: z.number().int() },
     annotations: { readOnlyHint: true }
   },
@@ -158,7 +158,7 @@ browserTool(
   "browser_press_key",
   {
     description:
-      "Press a navigation key in the enabled Chrome tab. Supported keys include Enter, Tab, Escape, arrows, Backspace, Delete, Home, End, PageUp, PageDown, and Space.",
+      "Press a navigation key in a Chrome tab. Supported keys include Enter, Tab, Escape, arrows, Backspace, Delete, Home, End, PageUp, PageDown, and Space.",
     inputSchema: {
       tabId: z.number().int(),
       key: z.string().min(1)
@@ -185,7 +185,7 @@ browserTool(
 browserTool(
   "browser_navigate",
   {
-    description: "Navigate an explicitly enabled Chrome tab to an http or https URL.",
+    description: "Navigate a Chrome tab to an http or https URL.",
     inputSchema: {
       tabId: z.number().int(),
       url: z.string().url()
@@ -197,7 +197,7 @@ browserTool(
 browserTool(
   "browser_scroll",
   {
-    description: "Scroll an enabled tab vertically by a signed pixel amount.",
+    description: "Scroll a tab vertically by a signed pixel amount.",
     inputSchema: {
       tabId: z.number().int(),
       deltaY: z.number().int().min(-10000).max(10000)
@@ -210,7 +210,7 @@ browserTool(
 browserTool(
   "browser_screenshot",
   {
-    description: "Capture the visible viewport of an explicitly enabled Chrome tab.",
+    description: "Capture the visible viewport of a Chrome tab.",
     inputSchema: { tabId: z.number().int() },
     annotations: { readOnlyHint: true }
   },

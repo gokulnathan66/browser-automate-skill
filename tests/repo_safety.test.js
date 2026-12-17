@@ -47,6 +47,7 @@ describe("repo safety", () => {
     );
     assert.equal(manifest.permissions.includes("cookies"), false);
     assert.equal(manifest.permissions.includes("history"), false);
+    assert.equal(manifest.permissions.includes("tabGroups"), true);
     assert.deepEqual(manifest.host_permissions, ["http://127.0.0.1/*"]);
   });
 

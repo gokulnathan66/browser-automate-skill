@@ -26,7 +26,7 @@ const indicator = BAIndicator.createIndicator({
   }
 });
 const sessions = BAOverlayState.createSessions({
-  onExpire: (tabId) => indicator.end(tabId).catch(() => {})
+  onExpire: (tabId) => endTab(tabId).catch(() => {})
 });
 
 function assertNotStopped(tabId) {
@@ -37,11 +37,15 @@ async function persistStoppedTabs() {
   await chrome.storage.session.set({ stoppedTabIds: sessions.stoppedIds() });
 }
 
+function endTab(tabId) {
+  return indicator.end(tabId);
+}
+
 async function stopTab(tabId) {
   sessions.stop(tabId);
   await persistStoppedTabs();
   await setBadge(tabId, enabledTabs.has(tabId));
-  await indicator.end(tabId);
+  await endTab(tabId);
 }
 
 // Only the person resumes a tab: this is reachable from the extension icon, never a tool.
@@ -543,7 +547,11 @@ chrome.tabs.onCreated.addListener((tab) => {
     .catch(() => {});
 });
 
-chrome.tabs.onUpdated.addListener((tabId, _changeInfo, tab) => {
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  // A new document has no overlay; put it back while the session is live.
+  if (changeInfo.status === "complete" && sessions.isActive(tabId)) {
+    indicator.redraw(tabId).catch(() => {});
+  }
   if (!isHttpTab(tab) || enabledTabs.has(tabId)) return;
   enabledTabs.add(tabId);
   persistEnabledTabs()
@@ -583,4 +591,6 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 });
 });
 
-restoreEnabledTabs().then(connect).catch(console.error);
+restoreEnabledTabs()
+  .then(() => indicator.endAll())
+  .then(connect).catch(console.error);

@@ -210,6 +210,36 @@ try {
   if ((await page.title()) !== "clicked") throw new Error("Click failed under a strict CSP.");
   if ((await page.locator(HOST).count()) !== 1) throw new Error("No overlay under a strict CSP.");
 
+  // --- tab marker and navigation ---
+  const groupOf = () =>
+    worker.evaluate(async (tabId) => {
+      const { groupId } = await chrome.tabs.get(tabId);
+      return groupId === -1 ? null : { groupId, title: (await chrome.tabGroups.get(groupId)).title };
+    }, testTab.id);
+  const end = () => worker.evaluate((tabId) => globalThis.endTab(tabId), testTab.id);
+  const icons = () =>
+    page.evaluate(() => [...document.querySelectorAll('link[rel~="icon"]')].map((l) => l.href));
+
+  await act("navigate", { url: `http://127.0.0.1:${pagePort}/again` });
+  await page.waitForURL("**/again");
+  await page.waitForSelector(HOST, { state: "attached", timeout: 3000 });
+  if ((await groupOf())?.title !== "\u23F3 Agent") throw new Error("Tab was not grouped.");
+  await end();
+  if ((await page.locator(HOST).count()) !== 0) throw new Error("Overlay stayed after the end.");
+  if (await groupOf()) throw new Error("Agent group was not removed.");
+  if ((await icons()).some((href) => href.startsWith("data:image/svg"))) {
+    throw new Error("Pointer mark stayed as the page icon.");
+  }
+
+  await worker.evaluate(async (tabId) => {
+    const groupId = await chrome.tabs.group({ tabIds: tabId });
+    await chrome.tabGroups.update(groupId, { title: "Mine" });
+  }, testTab.id);
+  await act("snapshot");
+  if ((await groupOf())?.title !== "Mine") throw new Error("The person's group was changed.");
+  await end();
+  if ((await groupOf())?.title !== "Mine") throw new Error("The person's group was removed.");
+
   console.log(JSON.stringify({
     connected: true,
     automaticHttpAccess: true,

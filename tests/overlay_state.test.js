@@ -106,6 +106,16 @@ describe("createSessions", () => {
     assert.deepEqual(sessions.stoppedIds(), [7]);
   });
 
+  it("knows whether a tab has a live session", () => {
+    const { sessions, timers } = setup();
+    assert.equal(sessions.isActive(1), false);
+    sessions.begin(1);
+    sessions.finish(1);
+    assert.equal(sessions.isActive(1), true);
+    timers.fireAll();
+    assert.equal(sessions.isActive(1), false);
+  });
+
   it("forgets a closed tab", () => {
     const { sessions, timers, expired } = setup({ stopped: [7] });
     sessions.begin(1);

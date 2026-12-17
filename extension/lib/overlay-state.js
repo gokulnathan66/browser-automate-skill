@@ -71,6 +71,7 @@
         drop(tabId);
         stoppedTabs.delete(tabId);
       },
+      isActive: (tabId) => active.has(tabId),
       isStopped: (tabId) => stoppedTabs.has(tabId),
       stoppedIds: () => [...stoppedTabs]
     };

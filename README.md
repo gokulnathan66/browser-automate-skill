@@ -32,10 +32,16 @@ One Chrome step remains manual:
 
 1. Open the website in your normal Chrome profile.
 2. Confirm you are signed into the intended account.
-3. Click the extension icon for that tab and confirm the badge says **ON**.
+3. Confirm the extension badge says **ON** (every http and https tab is on by default).
 4. Ask Cursor to use `/browser-automate`.
 
 The server exposes status, tab listing, snapshots, clicks, fills, typing, selects, key presses, uploads, navigation, scrolling, and screenshots. Clicks can use stable DOM refs or screenshot-grounded CSS coordinates for custom controls and canvases. Refresh the snapshot or screenshot after page or modal changes.
+
+## Seeing and stopping the agent
+
+While the agent works on a tab, the page shows a frame, a banner, a pointer that moves to each action, and a tab group marker. They clear after 30 seconds without actions.
+
+Press **Stop** in the banner to block that tab. Only you can resume it, by clicking the extension icon.
 
 ## Safety (read this)
 
