@@ -85,4 +85,60 @@ describe("extension bridge", () => {
     assert.equal(code, 1008);
     await bridge.close();
   });
+
+  it("shares one bridge between local MCP clients", async () => {
+    const { ExtensionBridge } = await import("../bridge/extension-bridge.mjs");
+    const { openBridgeClient } = await import("../bridge/mcp-client.mjs");
+    const token = "d".repeat(64);
+    const bridge = new ExtensionBridge(
+      { port: 0, token, extensionId: "", configPath: "test" },
+      { requestTimeoutMs: 1000 }
+    );
+    await bridge.start();
+    const port = bridge.server.address().port;
+    const config = { port, token };
+
+    const extension = new WebSocket(`ws://127.0.0.1:${port}`, {
+      origin: "chrome-extension://abcdefghijklmnop"
+    });
+    await once(extension, "open");
+    extension.send(JSON.stringify({ type: "hello", token, client: { name: "extension" } }));
+    await once(extension, "message");
+    extension.on("message", (raw) => {
+      const message = JSON.parse(raw.toString());
+      if (message.type !== "request") return;
+      extension.send(
+        JSON.stringify({
+          type: "response",
+          id: message.id,
+          ok: true,
+          result: { action: message.action, from: "extension" }
+        })
+      );
+    });
+
+    const browserClient = new WebSocket(`ws://127.0.0.1:${port}/mcp`, {
+      origin: "https://example.com"
+    });
+    const [browserCode] = await once(browserClient, "close");
+    assert.equal(browserCode, 1008);
+
+    const first = await openBridgeClient(config, { requestTimeoutMs: 1000 });
+    const second = await openBridgeClient(config, { requestTimeoutMs: 1000 });
+    const status = await first.status();
+    assert.equal(status.connected, true);
+    assert.equal(status.mcpClients, 2);
+
+    const [left, right] = await Promise.all([
+      first.request("list_tabs"),
+      second.request("snapshot", { tabId: 4 })
+    ]);
+    assert.deepEqual(left, { action: "list_tabs", from: "extension" });
+    assert.deepEqual(right, { action: "snapshot", from: "extension" });
+
+    first.close();
+    second.close();
+    extension.close();
+    await bridge.close();
+  });
 });

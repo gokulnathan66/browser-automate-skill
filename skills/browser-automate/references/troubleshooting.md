@@ -6,6 +6,10 @@
 - Restart Cursor after the installer updates `~/.cursor/mcp.json`.
 - Check that `browser-automate` is enabled in Cursor MCP settings.
 
+## `EADDRINUSE` or the MCP server fails to connect
+
+Cursor opens one MCP client per window. Those clients share `127.0.0.1:32145`; only the background bridge listens there. If an older bridge process is still running, toggle **browser-automate** off and on in Cursor MCP settings. The new client starts the shared bridge if it is not already running. Logs are in `~/.browser-automate/bridge.log`.
+
 ## Extension is disconnected
 
 - Keep normal Google Chrome running.

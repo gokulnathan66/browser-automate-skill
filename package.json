@@ -6,9 +6,10 @@
     "setup": "node scripts/setup-extension.js",
     "configure:cursor": "node scripts/configure-cursor-mcp.js",
     "mcp": "node mcp-server/server.mjs",
+    "bridge": "node bridge/daemon.mjs",
     "test": "node --test tests/*.test.js",
     "test:extension": "node scripts/smoke-extension.mjs",
-    "check": "npm test && node --check extension/service-worker.js && node --check mcp-server/server.mjs"
+    "check": "npm test && node --check extension/service-worker.js && node --check mcp-server/server.mjs && node --check bridge/daemon.mjs && node --check bridge/mcp-client.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.1",

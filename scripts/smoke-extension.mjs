@@ -76,19 +76,7 @@ try {
   const tabs = await bridge.request("list_tabs");
   const testTab = tabs.find((tab) => tab.url.startsWith(`http://127.0.0.1:${pagePort}`));
   if (!testTab) throw new Error("Test tab was not returned by the extension.");
-  if (testTab.enabled) throw new Error("A tab was enabled without a user toolbar click.");
-
-  const [worker] = context.serviceWorkers();
-  if (!worker) throw new Error("Extension service worker is missing.");
-  await worker.evaluate(async (tabId) => {
-    const tab = await chrome.tabs.get(tabId);
-    await toggleTab(tab);
-  }, testTab.id);
-
-  const enabledTabs = await bridge.request("list_tabs");
-  if (!enabledTabs.find((tab) => tab.id === testTab.id)?.enabled) {
-    throw new Error("Tab opt-in did not persist.");
-  }
+  if (!testTab.enabled) throw new Error("HTTP tab was not enabled automatically.");
 
   let snapshot = await bridge.request("snapshot", { tabId: testTab.id });
   const nameInput = snapshot.controls.find((control) => control.name === "Display name");
@@ -145,7 +133,7 @@ try {
 
   console.log(JSON.stringify({
     connected: true,
-    optInRequired: true,
+    automaticHttpAccess: true,
     snapshot: true,
     fillAndCoordinateClick: true,
     confirmationGuard: true,

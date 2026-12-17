@@ -30,11 +30,8 @@ function configured() {
 }
 
 async function restoreEnabledTabs() {
-  const state = await chrome.storage.session.get("enabledTabIds");
-  enabledTabs = new Set(Array.isArray(state.enabledTabIds) ? state.enabledTabIds : []);
   const tabs = await chrome.tabs.query({});
-  const existing = new Set(tabs.map((tab) => tab.id));
-  enabledTabs = new Set([...enabledTabs].filter((id) => existing.has(id)));
+  enabledTabs = new Set(tabs.filter(isHttpTab).map((tab) => tab.id));
   await persistEnabledTabs();
   await refreshAllBadges();
 }
@@ -49,8 +46,8 @@ async function setBadge(tabId, enabled) {
   await chrome.action.setTitle({
     tabId,
     title: enabled
-      ? "Browser Automate enabled — click to disable"
-      : "Enable Browser Automate for this tab"
+      ? "Browser Automate can control this tab"
+      : "Browser Automate controls http and https tabs only"
   });
 }
 
@@ -76,17 +73,25 @@ async function detach(tabId) {
 }
 
 async function sendCommand(tabId, method, params = {}) {
-  requireEnabled(tabId);
+  await requireEnabled(tabId);
   await attach(tabId);
   return chrome.debugger.sendCommand({ tabId }, method, params);
 }
 
-function requireEnabled(tabId) {
-  if (!Number.isInteger(tabId) || !enabledTabs.has(tabId)) {
-    throw new Error(
-      "Tab is not enabled. Open the target tab and click the Browser Automate extension icon."
-    );
+function isHttpTab(tab) {
+  return Boolean(tab?.id && tab.url && /^https?:\/\//i.test(tab.url));
+}
+
+async function requireEnabled(tabId) {
+  if (!Number.isInteger(tabId)) throw new Error("Missing tab id.");
+  if (enabledTabs.has(tabId)) return;
+  const tab = await chrome.tabs.get(tabId);
+  if (!isHttpTab(tab)) {
+    throw new Error("Only http and https pages can be controlled.");
   }
+  enabledTabs.add(tabId);
+  await persistEnabledTabs();
+  await setBadge(tabId, true);
 }
 
 function assertHttpUrl(url) {
@@ -96,16 +101,10 @@ function assertHttpUrl(url) {
 }
 
 async function toggleTab(tab) {
-  if (!tab.id || !tab.url) return;
-  assertHttpUrl(tab.url);
-  if (enabledTabs.has(tab.id)) {
-    enabledTabs.delete(tab.id);
-    await detach(tab.id);
-  } else {
-    enabledTabs.add(tab.id);
-  }
+  if (!isHttpTab(tab)) return;
+  enabledTabs.add(tab.id);
   await persistEnabledTabs();
-  await setBadge(tab.id, enabledTabs.has(tab.id));
+  await setBadge(tab.id, true);
 }
 
 function snapshotExpression() {
@@ -369,7 +368,7 @@ async function screenshot(tabId) {
 }
 
 async function navigate(tabId, url) {
-  requireEnabled(tabId);
+  await requireEnabled(tabId);
   assertHttpUrl(url);
   await chrome.tabs.update(tabId, { url });
   return { tabId, url };
@@ -462,6 +461,22 @@ function scheduleReconnect() {
 
 chrome.action.onClicked.addListener((tab) => {
   toggleTab(tab).catch((error) => console.error(error));
+});
+
+chrome.tabs.onCreated.addListener((tab) => {
+  if (!isHttpTab(tab)) return;
+  enabledTabs.add(tab.id);
+  persistEnabledTabs()
+    .then(() => setBadge(tab.id, true))
+    .catch(() => {});
+});
+
+chrome.tabs.onUpdated.addListener((tabId, _changeInfo, tab) => {
+  if (!isHttpTab(tab) || enabledTabs.has(tabId)) return;
+  enabledTabs.add(tabId);
+  persistEnabledTabs()
+    .then(() => setBadge(tabId, true))
+    .catch(() => {});
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {

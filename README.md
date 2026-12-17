@@ -3,10 +3,10 @@
 Control explicitly approved tabs in your **real, signed-in Chrome** from Cursor. The primary path is a Manifest V3 extension connected to a loopback-only MCP server. It shares the browser's existing login state without copying or exposing cookies.
 
 ```text
-Cursor browser tools → local MCP bridge → Chrome extension → enabled tab
+Every Cursor window → MCP client → one loopback bridge → Chrome extension → enabled tab
 ```
 
-The toolbar icon is the authorization boundary. A tab is unavailable until the user clicks the extension icon and its badge shows **ON**. The previous temporary-profile Playwright workflow remains available as a fallback.
+The bridge is a single background process. Cursor windows attach to it; they do not each open the port. Every http and https tab is controllable. Browser-internal pages such as `chrome://extensions` are not. The previous temporary-profile Playwright workflow remains available as a fallback.
 
 ## Install
 
@@ -41,7 +41,7 @@ The server exposes status, tab listing, snapshots, clicks, fills, typing, select
 
 - The bridge listens on `127.0.0.1` only and requires a generated 256-bit token.
 - Only Chrome extension origins are accepted.
-- Every tab requires an explicit toolbar click.
+- Every http and https tab is enabled automatically. Browser-internal pages are not.
 - Password fields are blocked; the extension exposes no cookie or password tools.
 - Coordinate clicks inspect the element under the point and apply the same dangerous-action guard as ref clicks.
 - Agents must confirm before Submit, Apply, Publish, Pay, Delete, Send, Logout, or security changes.

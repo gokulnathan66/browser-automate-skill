@@ -3,12 +3,17 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { ExtensionBridge } from "../bridge/extension-bridge.mjs";
+import { connectBridge } from "../bridge/mcp-client.mjs";
 import { loadConfig } from "../bridge/config.mjs";
 
 const config = loadConfig();
-const bridge = new ExtensionBridge(config);
-await bridge.start();
+let bridge;
+try {
+  bridge = await connectBridge(config);
+} catch (error) {
+  console.error(`[browser-automate] ${error.message}`);
+  process.exit(1);
+}
 
 const server = new McpServer({
   name: "browser-automate",
@@ -56,7 +61,7 @@ browserTool(
     inputSchema: {},
     annotations: { readOnlyHint: true }
   },
-  async () => text(bridge.status())
+  async () => text(await bridge.status())
 );
 
 browserTool(
@@ -232,10 +237,21 @@ browserTool(
 const transport = new StdioServerTransport();
 await server.connect(transport);
 
+let closing = false;
+
 async function shutdown() {
-  await bridge.close();
+  closing = true;
+  bridge.close();
   process.exit(0);
 }
 
+bridge.onDisconnect = () => {
+  if (!closing) {
+    console.error("[browser-automate] bridge disconnected; waiting for Cursor to reconnect");
+    process.exit(1);
+  }
+};
+
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+process.stdin.on("end", shutdown);

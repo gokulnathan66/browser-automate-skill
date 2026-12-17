@@ -57,9 +57,10 @@ describe("repo safety", () => {
     assert.doesNotMatch(example, /[a-f0-9]{32,}/i);
   });
 
-  it("requires tab opt-in and blocks password fields", () => {
+  it("enables http tabs automatically and blocks password fields", () => {
     const worker = fs.readFileSync(path.join(extension, "service-worker.js"), "utf8");
-    assert.match(worker, /Tab is not enabled/);
+    assert.match(worker, /Only http and https pages can be controlled/);
+    assert.match(worker, /enabledTabs\.add\(tab\.id\)/);
     assert.match(worker, /password-blocked/);
     assert.match(worker, /requiresConfirmation/);
     assert.doesNotMatch(worker, /chrome\.cookies/);

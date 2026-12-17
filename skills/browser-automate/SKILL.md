@@ -5,7 +5,7 @@ description: Control explicitly enabled tabs in the user's real, signed-in Chrom
 
 # Browser Automate: signed-in Chrome extension
 
-The Browser Automate extension controls the user's existing Chrome tabs, so websites retain their normal login state. Cursor talks to it through a loopback-only MCP bridge. The extension never exports cookies and can control only tabs the user explicitly enables.
+The Browser Automate extension controls the user's existing Chrome tabs, so websites retain their normal login state. Cursor talks to it through a loopback-only MCP bridge. Every http and https tab is controllable. The extension never exports cookies.
 
 ## Normal workflow
 
@@ -14,8 +14,8 @@ The Browser Automate extension controls the user's existing Chrome tabs, so webs
 Discover the local `browser-automate` MCP server and call `browser_status`, then `browser_tabs`.
 
 - If the extension is disconnected, ask the user to keep Chrome running and verify the unpacked Browser Automate Bridge extension is loaded.
-- If the target tab has `enabled: false`, ask the user to open that tab and click the Browser Automate extension icon. Continue only after the badge says **ON**.
-- Never enable a tab through code. The toolbar click is the user's security boundary.
+- Http and https tabs are enabled automatically. `chrome://` pages, the extensions page, and other browser-internal pages cannot be controlled.
+- Reload the unpacked extension after changing `extension/service-worker.js`. Chrome does not pick up that file until the extension is reloaded.
 
 ### 2. Verify the account and host
 
