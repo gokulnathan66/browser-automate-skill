@@ -6,6 +6,8 @@ try {
   // setup-extension.js creates config.js before the unpacked extension is loaded.
 }
 
+importScripts("lib/overlay-state.js", "lib/overlay-page.js", "lib/indicator.js");
+
 const CONFIG = globalThis.BROWSER_AUTOMATE_CONFIG || {};
 const DEBUGGER_VERSION = "1.3";
 const REF_ATTRIBUTE = "data-browser-automate-ref";
@@ -15,6 +17,39 @@ const attachedTabs = new Set();
 let enabledTabs = new Set();
 let socket = null;
 let reconnectTimer = null;
+
+const STOPPED_MESSAGE = "The person stopped the agent on this tab.";
+const indicator = BAIndicator.createIndicator({
+  sendRaw: async (tabId, method, params = {}) => {
+    await attach(tabId);
+    return chrome.debugger.sendCommand({ tabId }, method, params);
+  }
+});
+const sessions = BAOverlayState.createSessions({
+  onExpire: (tabId) => indicator.end(tabId).catch(() => {})
+});
+
+function assertNotStopped(tabId) {
+  if (sessions.isStopped(tabId)) throw new Error(STOPPED_MESSAGE);
+}
+
+async function persistStoppedTabs() {
+  await chrome.storage.session.set({ stoppedTabIds: sessions.stoppedIds() });
+}
+
+async function stopTab(tabId) {
+  sessions.stop(tabId);
+  await persistStoppedTabs();
+  await setBadge(tabId, enabledTabs.has(tabId));
+  await indicator.end(tabId);
+}
+
+// Only the person resumes a tab: this is reachable from the extension icon, never a tool.
+async function resumeTab(tabId) {
+  sessions.resume(tabId);
+  await persistStoppedTabs();
+  await setBadge(tabId, true);
+}
 
 const DANGEROUS_CLICK =
   /\b(apply|submit|publish|send|pay|purchase|buy|delete|remove|sign out|log out|change password|confirm order)\b/i;
@@ -30,6 +65,8 @@ function configured() {
 }
 
 async function restoreEnabledTabs() {
+  const { stoppedTabIds = [] } = await chrome.storage.session.get("stoppedTabIds");
+  stoppedTabIds.forEach((tabId) => sessions.stop(tabId));
   const tabs = await chrome.tabs.query({});
   enabledTabs = new Set(tabs.filter(isHttpTab).map((tab) => tab.id));
   await persistEnabledTabs();
@@ -41,8 +78,10 @@ async function persistEnabledTabs() {
 }
 
 async function setBadge(tabId, enabled) {
-  await chrome.action.setBadgeText({ tabId, text: enabled ? "ON" : "" });
-  await chrome.action.setBadgeBackgroundColor({ tabId, color: "#167D46" });
+  const stopped = sessions.isStopped(tabId);
+  const text = stopped ? "STOP" : enabled ? "ON" : "";
+  await chrome.action.setBadgeText({ tabId, text });
+  await chrome.action.setBadgeBackgroundColor({ tabId, color: stopped ? "#B42318" : "#167D46" });
   await chrome.action.setTitle({
     tabId,
     title: enabled
@@ -74,6 +113,7 @@ async function detach(tabId) {
 
 async function sendCommand(tabId, method, params = {}) {
   await requireEnabled(tabId);
+  assertNotStopped(tabId);
   await attach(tabId);
   return chrome.debugger.sendCommand({ tabId }, method, params);
 }
@@ -104,7 +144,7 @@ async function toggleTab(tab) {
   if (!isHttpTab(tab)) return;
   enabledTabs.add(tab.id);
   await persistEnabledTabs();
-  await setBadge(tab.id, true);
+  await resumeTab(tab.id);
 }
 
 function snapshotExpression() {
@@ -237,28 +277,41 @@ async function click(tabId, { ref, x, y, confirmed = false }) {
   if (!ref && (!Number.isFinite(x) || !Number.isFinite(y))) {
     throw new Error("Click requires either an element ref or both x and y coordinates.");
   }
-  const info = ref ? await elementInfo(tabId, ref) : await pointInfo(tabId, x, y);
-  if ((info.type === "submit" || DANGEROUS_CLICK.test(info.text)) && !confirmed) {
-    return {
-      requiresConfirmation: true,
-      reason: `Potentially irreversible action: ${info.text || info.type || "submit"}`
-    };
+  // The banner must not stand between the guard, or the mouse, and the page.
+  await indicator.passThrough(tabId, true);
+  try {
+    const info = ref ? await elementInfo(tabId, ref) : await pointInfo(tabId, x, y);
+    await indicator.pointTo(tabId, info.x, info.y);
+    if ((info.type === "submit" || DANGEROUS_CLICK.test(info.text)) && !confirmed) {
+      return {
+        requiresConfirmation: true,
+        reason: `Potentially irreversible action: ${info.text || info.type || "submit"}`
+      };
+    }
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await sendCommand(tabId, "Input.dispatchMouseEvent", {
+        type,
+        x: info.x,
+        y: info.y,
+        button: "left",
+        clickCount: 1
+      });
+    }
+    await indicator.click(tabId);
+    return ref ? { clicked: ref } : { clicked: { x: info.x, y: info.y } };
+  } finally {
+    await indicator.passThrough(tabId, false);
   }
-  await sendCommand(tabId, "Input.dispatchMouseEvent", {
-    type: "mousePressed",
-    x: info.x,
-    y: info.y,
-    button: "left",
-    clickCount: 1
-  });
-  await sendCommand(tabId, "Input.dispatchMouseEvent", {
-    type: "mouseReleased",
-    x: info.x,
-    y: info.y,
-    button: "left",
-    clickCount: 1
-  });
-  return ref ? { clicked: ref } : { clicked: { x: info.x, y: info.y } };
+}
+
+// Moving the pointer is cosmetic, so a missing element is left for the action to report.
+async function pointAt(tabId, ref) {
+  try {
+    const info = await elementInfo(tabId, ref);
+    if (info.x || info.y) await indicator.pointTo(tabId, info.x, info.y);
+  } catch {
+    // Ignored on purpose.
+  }
 }
 
 function valueExpression(ref, value, append = false) {
@@ -278,6 +331,7 @@ function valueExpression(ref, value, append = false) {
 }
 
 async function setValue(tabId, ref, value, append = false) {
+  await pointAt(tabId, ref);
   const result = await sendCommand(tabId, "Runtime.evaluate", {
     expression: valueExpression(ref, value, append),
     returnByValue: true
@@ -291,6 +345,7 @@ async function setValue(tabId, ref, value, append = false) {
 }
 
 async function selectOption(tabId, ref, value) {
+  await pointAt(tabId, ref);
   const expression = `(() => {
     const el = document.querySelector('[${REF_ATTRIBUTE}=' + CSS.escape(${JSON.stringify(ref)}) + ']');
     if (!el) return {error: 'stale'};
@@ -334,6 +389,7 @@ async function pressKey(tabId, key) {
 
 async function upload(tabId, ref, files) {
   if (!Array.isArray(files) || files.length === 0) throw new Error("At least one file is required.");
+  await pointAt(tabId, ref);
   const root = await sendCommand(tabId, "DOM.getDocument", { depth: -1, pierce: true });
   const selector = `[${REF_ATTRIBUTE}="${String(ref).replaceAll('"', '\\"')}"]`;
   const found = await sendCommand(tabId, "DOM.querySelector", {
@@ -349,7 +405,7 @@ async function upload(tabId, ref, files) {
 }
 
 async function screenshot(tabId) {
-  const [result, viewport] = await Promise.all([
+  const [result, viewport] = await indicator.whileHidden(tabId, () => Promise.all([
     sendCommand(tabId, "Page.captureScreenshot", {
       format: "png",
       fromSurface: true,
@@ -359,7 +415,7 @@ async function screenshot(tabId) {
       expression: "({width: innerWidth, height: innerHeight, deviceScaleFactor: devicePixelRatio})",
       returnByValue: true
     })
-  ]);
+  ]));
   return {
     data: result.data,
     mimeType: "image/png",
@@ -370,6 +426,7 @@ async function screenshot(tabId) {
 async function navigate(tabId, url) {
   await requireEnabled(tabId);
   assertHttpUrl(url);
+  assertNotStopped(tabId);
   await chrome.tabs.update(tabId, { url });
   return { tabId, url };
 }
@@ -382,7 +439,22 @@ async function scroll(tabId, deltaY) {
   return result.result.value;
 }
 
+// Wraps each visible action in the on-page feedback and honours Stop.
 async function dispatch(action, params = {}) {
+  const label = BAOverlayState.labelFor(action, params);
+  const { tabId } = params;
+  if (!label || !Number.isInteger(tabId)) return perform(action, params);
+  await requireEnabled(tabId);
+  if (sessions.begin(tabId) === "stopped") throw new Error(STOPPED_MESSAGE);
+  try {
+    await indicator.begin(tabId, label);
+    return await perform(action, params);
+  } finally {
+    sessions.finish(tabId);
+  }
+}
+
+async function perform(action, params) {
   switch (action) {
     case "status":
       return { configured: configured(), connected: socket?.readyState === WebSocket.OPEN };
@@ -482,11 +554,21 @@ chrome.tabs.onUpdated.addListener((tabId, _changeInfo, tab) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   enabledTabs.delete(tabId);
   attachedTabs.delete(tabId);
+  sessions.forget(tabId);
+  indicator.forget(tabId);
+  persistStoppedTabs().catch(() => {});
   persistEnabledTabs().catch(() => {});
 });
 
 chrome.debugger.onDetach.addListener(({ tabId }) => {
-  if (tabId) attachedTabs.delete(tabId);
+  if (!tabId) return;
+  attachedTabs.delete(tabId);
+  indicator.forget(tabId);
+});
+
+chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
+  if (method !== "Runtime.bindingCalled" || params.name !== indicator.stopBindingName) return;
+  stopTab(tabId).catch((error) => console.error(error));
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {

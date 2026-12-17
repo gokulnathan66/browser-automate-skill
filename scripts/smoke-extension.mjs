@@ -41,7 +41,16 @@ const bridge = new ExtensionBridge(
   { port, token, extensionId: "", configPath: "smoke-test" },
   { requestTimeoutMs: 5000 }
 );
-const pageServer = http.createServer((_request, response) => {
+const pageServer = http.createServer((request, response) => {
+  if (request.url === "/strict") {
+    response.writeHead(200, {
+      "Content-Type": "text/html",
+      "Content-Security-Policy": "default-src 'none'; script-src 'nonce-t'"
+    });
+    response.end(`<!doctype html><title>Strict</title><button id="go">Go</button>
+      <script nonce="t">document.querySelector("#go").onclick = () => (document.title = "clicked")</script>`);
+    return;
+  }
   response.writeHead(200, { "Content-Type": "text/html" });
   response.end(`<!doctype html>
     <title>Browser Automate Smoke</title>
@@ -131,6 +140,76 @@ try {
     throw new Error("Snapshot or screenshot failed.");
   }
 
+  // --- live page feedback ---
+  const HOST = "[data-browser-automate-overlay]";
+  const act = (action, params = {}) => bridge.request(action, { tabId: testTab.id, ...params });
+  const expectError = async (promise, pattern, message) => {
+    try {
+      await promise;
+    } catch (error) {
+      if (pattern.test(error.message)) return;
+      throw error;
+    }
+    throw new Error(message);
+  };
+  if ((await page.locator(HOST).count()) !== 1) throw new Error("Overlay was not shown.");
+
+  const png = await act("screenshot");
+  const edge = await page.evaluate(async (data) => {
+    const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext("2d");
+    context.drawImage(bitmap, 0, 0);
+    return [...context.getImageData(1, Math.floor(bitmap.height / 2), 1, 1).data];
+  }, png.data);
+  if (edge.join() !== "255,255,255,255") throw new Error(`Overlay leaked into screenshot: ${edge}`);
+
+  // A guarded button hidden under the banner must be read by its own text.
+  await page.evaluate(() => {
+    const button = document.createElement("button");
+    button.id = "covered";
+    button.textContent = "Delete account";
+    button.style.cssText = "position:fixed;top:0;left:0;width:100%;height:40px";
+    document.body.append(button);
+  });
+  const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  for (let x = 40; x < viewport.width; x += 60) {
+    const result = await act("click", { x, y: 18 });
+    if (!result.requiresConfirmation) throw new Error(`Banner hid the guard at x=${x}.`);
+  }
+  await page.evaluate(() => document.querySelector("#covered").remove());
+
+  // Stop, pressed by a person.
+  const stopPoint = await page.evaluate((selector) => {
+    for (let y = 4; y < 60; y += 4) {
+      for (let x = 4; x < innerWidth; x += 4) {
+        if (document.elementFromPoint(x, y)?.matches(selector)) return { x: x + 4, y: y + 4 };
+      }
+    }
+    return null;
+  }, HOST);
+  if (!stopPoint) throw new Error("No Stop button.");
+  await page.mouse.click(stopPoint.x, stopPoint.y);
+  await page.waitForFunction((selector) => !document.querySelector(selector), HOST);
+  await expectError(act("snapshot"), /person stopped the agent/, "Stop did not block reading.");
+  await expectError(
+    act("navigate", { url: `http://127.0.0.1:${pagePort}/other` }),
+    /person stopped the agent/,
+    "Stop did not block navigation."
+  );
+  const worker = context.serviceWorkers()[0];
+  await worker.evaluate((tabId) => globalThis.resumeTab(tabId), testTab.id);
+  await act("snapshot");
+
+  // A strict Content Security Policy must not break actions or the overlay.
+  await act("navigate", { url: `http://127.0.0.1:${pagePort}/strict` });
+  await page.waitForURL("**/strict");
+  const strict = await act("snapshot");
+  const go = strict.controls.find((control) => control.name === "Go");
+  await act("click", { ref: go.ref });
+  if ((await page.title()) !== "clicked") throw new Error("Click failed under a strict CSP.");
+  if ((await page.locator(HOST).count()) !== 1) throw new Error("No overlay under a strict CSP.");
+
   console.log(JSON.stringify({
     connected: true,
     automaticHttpAccess: true,
@@ -138,7 +217,9 @@ try {
     fillAndCoordinateClick: true,
     confirmationGuard: true,
     upload: true,
-    screenshot: true
+    screenshot: true,
+    overlay: true,
+    stop: true
   }));
 } finally {
   if (context) await context.close();
