@@ -316,7 +316,7 @@ browserTool(
   "browser_record",
   {
     description:
-      "Record a task as a GIF. start before acting; stop saves it. path must be a new .gif file, and defaults to the temporary directory.",
+      "Record a task as a GIF. start before acting; stop saves it. path must be an absolute path to a new .gif file, and defaults to the temporary directory.",
     inputSchema: { tabId, action: z.enum(["start", "stop"]), path: z.string().min(1).optional() }
   },
   async ({ tabId: id, action, path: file }) => {

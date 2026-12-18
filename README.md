@@ -41,7 +41,7 @@ The server exposes status, tab listing, snapshots, clicks, fills, typing, select
 
 While the agent works on a tab, the page shows a frame, a banner, a pointer that moves to each action, and a tab group marker. They clear after 30 seconds without actions.
 
-Press **Stop** in the banner to block that tab. Only you can resume it, by clicking the extension icon.
+Press **Stop** in the banner to block that tab. The extension icon also stops a tab that is being worked on, and clicking it again resumes a stopped one. Only you can resume it.
 
 ## Tools
 
