@@ -35,6 +35,7 @@
     return {
       tag,
       type,
+      role: (el.getAttribute("role") || "").toLowerCase(),
       text: String(el.innerText || buttonValue || el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("alt") || "").trim().slice(0, 200),
       value: type === "password" ? "[redacted]" : String(el.value ?? "").slice(0, 300),
       checked: "checked" in el ? Boolean(el.checked) : undefined,

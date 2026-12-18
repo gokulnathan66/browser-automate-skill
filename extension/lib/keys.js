@@ -8,6 +8,8 @@
   // Paste is left out on purpose: it would put the clipboard into the page.
   const COMMANDS = { a: "selectAll", z: "undo" };
 
+  const BROWSER_SHORTCUTS = new Set(["w", "t", "n", "q"]);
+
   function parseKey(input) {
     const parts = String(input) === " " ? [" "] : String(input).split("+");
     let key = parts.pop();
@@ -16,6 +18,10 @@
     for (const part of parts) {
       if (!Object.hasOwn(MODIFIERS, part)) throw new Error(`Unsupported key: ${input}`);
       modifiers |= MODIFIERS[part];
+    }
+    // These would close, open or quit browser windows, which no page action should do.
+    if (modifiers & (MODIFIERS.Control | MODIFIERS.Meta) && BROWSER_SHORTCUTS.has(key.toLowerCase())) {
+      throw new Error(`Unsupported key: ${input}`);
     }
     const named = Object.hasOwn(KEYS, key);
     const character = /^[a-z0-9]$/i.test(key) && modifiers !== 0;

@@ -30,6 +30,18 @@ describe("guard", () => {
     assert.equal(keyNeedsConfirm(parseKey("Space"), field), false);
   });
 
+  it("guards Enter and Space on ARIA buttons", () => {
+    const fake = { tag: "div", role: "button", type: "", text: "Delete" };
+    assert.equal(keyNeedsConfirm(parseKey("Enter"), fake), true);
+    assert.equal(keyNeedsConfirm(parseKey("Space"), { ...fake, role: "menuitem" }), true);
+  });
+
+  it("refuses shortcuts that close or open browser windows", () => {
+    for (const key of ["Meta+w", "Control+w", "Meta+t", "Meta+q", "Control+Shift+n"]) {
+      assert.throws(() => parseKey(key), /Unsupported key/, key);
+    }
+  });
+
   it("guards the send shortcut anywhere", () => {
     const box = { tag: "div", type: "", text: "", editable: true };
     assert.equal(keyNeedsConfirm(parseKey("Enter"), box), false);
