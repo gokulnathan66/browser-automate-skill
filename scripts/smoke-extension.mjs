@@ -44,7 +44,8 @@ const bridge = new ExtensionBridge(
 const pageServer = http.createServer((request, response) => {
   if (request.url === "/frame") {
     response.writeHead(200, { "Content-Type": "text/html" });
-    response.end(`<p>Frame text</p><button onclick="this.textContent='Frame clicked'">Frame button</button>`);
+    response.end(`<p>Frame text</p><button onclick="this.textContent='Frame clicked'">Frame button</button>
+      <button onclick="alert('From frame')">Frame ask</button>`);
     return;
   }
   if (request.url === "/rich") {
@@ -266,7 +267,7 @@ try {
   // --- reading and acting across frames, shadow roots and editors ---
   await act("navigate", { url: `http://127.0.0.1:${pagePort}/rich` });
   await page.waitForURL("**/rich");
-  await page.frameLocator("#frame").locator("button").waitFor();
+  await page.frameLocator("#frame").getByRole("button", { name: "Frame button" }).waitFor();
   const rich = await act("snapshot");
   const control = (name) => {
     const found = rich.controls.find((c) => c.name === name);
@@ -287,7 +288,7 @@ try {
   await expectError(act("fill", { ref: control("Secret").ref, value: "p" }), /password-blocked/, "Password filled.");
 
   await act("click", { ref: control("Frame button").ref });
-  const inFrame = page.frameLocator("#frame").locator("button");
+  const inFrame = page.frameLocator("#frame").getByRole("button", { name: "Frame clicked" });
   if ((await inFrame.innerText()) !== "Frame clicked") throw new Error("Cross-origin click failed.");
 
   // Coordinate and keyboard guards reach into shadow roots, frames and forms, on a scrolled page.
@@ -300,10 +301,46 @@ try {
   await act("click", { ref: control("Amount").ref });
   if (!(await act("press", { key: "Enter" })).requiresConfirmation) throw new Error("Form Enter unguarded.");
 
+  // A ref click must land on the element that was checked, not on what covers it.
+  await page.evaluate(() => {
+    scrollTo(0, 0);
+    document.body.insertAdjacentHTML("beforeend", `<div id="trap" style="position:fixed;left:500px;top:100px">
+      <button style="width:120px;height:40px">Next</button>
+      <button id="cover" style="position:absolute;left:0;top:0;width:120px;height:40px;opacity:0"
+        onclick="window.hijacked = true">Delete account</button></div>`);
+  });
+  const trap = (await act("snapshot")).controls.find((c) => c.name === "Next");
+  await expectError(act("click", { ref: trap.ref }), /covered/, "Clicked through to a hidden control.");
+  if (await page.evaluate(() => window.hijacked)) throw new Error("The hidden button was pressed.");
+
+  // Refs stay with their element when the page gains new ones.
+  await page.evaluate(() => {
+    document.querySelector("#trap").remove();
+    document.body.insertAdjacentHTML("afterbegin", "<button>Newcomer</button>");
+  });
+  const later = await act("snapshot");
+  if (later.controls.find((c) => c.name === "Ask").ref !== control("Ask").ref) {
+    throw new Error("A ref moved to another element.");
+  }
+
+  page.on("dialog", () => {});
+  await act("click", { ref: later.controls.find((c) => c.name === "Frame ask").ref });
+  await act("dialog", { accept: false });
+  await act("snapshot"); // the tab must be usable again
+
+  // The extension icon stops a working tab, then resumes it.
+  const press = () => worker.evaluate(async (id) => globalThis.toggleTab(await chrome.tabs.get(id)), testTab.id);
+  await act("snapshot");
+  await press();
+  await expectError(act("snapshot"), /person stopped/, "The icon did not stop the tab.");
+  await press();
+  await act("snapshot");
+
   const found = await act("find", { query: "frame button" });
   if (found.matches.length !== 0 && found.matches[0].role !== "button") throw new Error("Find failed.");
 
   // --- dialogs, tabs, logs, scripts ---
+  page.removeAllListeners("dialog");
   page.on("dialog", () => {}); // Stop Playwright dismissing it before the extension can.
   const asked = await act("click", { ref: control("Ask").ref });
   if (asked.dialog?.type !== "confirm") throw new Error(`No dialog: ${JSON.stringify(asked)}`);

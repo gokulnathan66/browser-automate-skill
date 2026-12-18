@@ -12,6 +12,13 @@
     const mouse = (tabId, type, point, extra = {}) =>
       session.send(tabId, "Input.dispatchMouseEvent", { type, x: point.x, y: point.y, ...extra });
 
+    // A dialog opened by an action can be reported a moment after the action returns.
+    // Give it that moment, then ask something simple: that call fails with the dialog.
+    async function settle(tabId) {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      await session.send(tabId, "Runtime.evaluate", { expression: "0" });
+    }
+
     // The banner must not stand between the guard, or the mouse, and the page.
     async function through(tabId, fn) {
       await indicator.passThrough(tabId, true);
@@ -59,6 +66,7 @@
           await mouse(tabId, "mouseReleased", point, { button, clickCount });
         }
         await indicator.click(tabId);
+        await settle(tabId);
         return { clicked: ref || point };
       });
 
@@ -164,6 +172,7 @@
       if (target.type === "password" && parsed.text && parsed.key !== "Enter") throw new Error(PASSWORD);
       if (BAGuard.keyNeedsConfirm(parsed, target) && !confirmed) return confirmation(target);
       await key(tabId, parsed);
+      await settle(tabId);
       return { pressed: input };
     }
 
