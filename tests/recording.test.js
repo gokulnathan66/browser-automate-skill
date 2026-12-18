@@ -48,4 +48,12 @@ describe("recording", () => {
     assert.equal(fs.readFileSync(existing, "utf8"), "keep");
     assert.throws(() => recorder.save(1, path.join(directory, "notes.txt")), /\.gif/);
   });
+
+  it("refuses a relative save path", async () => {
+    const { createRecorder } = await load();
+    const recorder = createRecorder();
+    recorder.start(1);
+    recorder.add(1, frame([1, 2, 3]));
+    assert.throws(() => recorder.save(1, "task.gif"), /absolute/);
+  });
 });

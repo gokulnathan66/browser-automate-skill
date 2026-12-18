@@ -64,3 +64,16 @@ describe("debug log", () => {
     assert.deepEqual(log.network(1).map((n) => n.url), ["https://b.test/"]);
   });
 });
+
+describe("redaction gaps", () => {
+  it("hides signatures, bearer values, URL passwords and bare JWTs", () => {
+    assert.doesNotMatch(redactUrl("https://a.test/x?sig=abc&jwt=def&pwd=ghi&bearer=jkl"), /abc|def|ghi|jkl/);
+    assert.doesNotMatch(redactUrl("https://user:hunter2@a.test/"), /hunter2/);
+    const log = createDebugLog();
+    log.onEvent(1, "Runtime.consoleAPICalled", {
+      type: "log",
+      args: [{ value: "token " + ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"].join(".") + " here" }]
+    });
+    assert.doesNotMatch(JSON.stringify(log.console(1)), /eyJhbGci/);
+  });
+});

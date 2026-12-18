@@ -25,6 +25,7 @@ export function createRecorder() {
     save(tabId, file = path.join(os.tmpdir(), `browser-automate-${Date.now()}.gif`)) {
       const frames = tabs.get(tabId);
       if (!frames?.length) throw new Error("Nothing was recorded for this tab.");
+      if (!path.isAbsolute(file)) throw new Error("The path must be absolute.");
       if (path.extname(file).toLowerCase() !== ".gif") throw new Error("The path must end in .gif.");
 
       const gif = GIFEncoder();

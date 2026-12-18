@@ -1,9 +1,13 @@
 // Bounded console and network history per tab. Pure: it is fed debugger events.
 (() => {
   const SECRET_HEADER = /^(authorization|proxy-authorization|cookie|set-cookie)$|token|secret|api-?key|session|csrf|xsrf/i;
-  const SECRET_PARAM = /([?&#](?:[^=&#]*(?:token|key|secret|password|session|signature|auth|code)[^=&#]*)=)[^&#]*/gi;
+  const SECRET_PARAM = /([?&#](?:[^=&#]*(?:token|key|secret|password|passwd|pwd|session|signature|sig|auth|code|jwt|bearer|credential)[^=&#]*)=)[^&#]*/gi;
 
-  const redactUrl = (url) => String(url).replace(SECRET_PARAM, "$1[redacted]").slice(0, 1000);
+  const JWT = /eyJ[\w-]+\.[\w-]+\.[\w-]+/g;
+  const USERINFO = /(\/\/)[^/\s@]*:[^/\s@]*@/g;
+
+  const redactText = (text) => String(text).replace(JWT, "[redacted]").replace(USERINFO, "$1[redacted]@");
+  const redactUrl = (url) => redactText(String(url).replace(SECRET_PARAM, "$1[redacted]")).slice(0, 1000);
 
   function redactHeaders(headers = {}) {
     return Object.fromEntries(
@@ -24,7 +28,7 @@
 
     function record(tabId, level, text) {
       const messages = state(tabId).console;
-      messages.push({ level, text: String(text).slice(0, 2000) });
+      messages.push({ level, text: redactText(text).slice(0, 2000) });
       if (messages.length > limit) messages.shift();
     }
 
