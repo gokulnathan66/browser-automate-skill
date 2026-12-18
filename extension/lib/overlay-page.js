@@ -9,8 +9,19 @@
     const host = document.createElement("div");
     host.setAttribute(HOST, "");
     host.setAttribute("aria-hidden", "true");
-    host.style.cssText =
-      "position:fixed;inset:0;z-index:2147483647;pointer-events:none;display:block;";
+    // Inline !important beats any !important rule a page's own stylesheet can carry.
+    let shown = true;
+    function pin() {
+      const rules = {
+        position: "fixed", inset: "0", "z-index": "2147483647", "pointer-events": "none",
+        display: shown ? "block" : "none", visibility: "visible", opacity: "1",
+        transform: "none", clip: "auto", "clip-path": "none", filter: "none", width: "auto", height: "auto"
+      };
+      for (const [name, value] of Object.entries(rules)) host.style.setProperty(name, value, "important");
+      pinned = host.getAttribute("style");
+    }
+    let pinned = null;
+    pin();
     const root = host.attachShadow({ mode: "closed" });
 
     // Constructed stylesheets are not blocked by a page's Content Security Policy.
@@ -45,6 +56,7 @@
     const banner = element("div", "banner", "");
     const stop = element("button", "", "\u25A0 Stop");
     stop.type = "button";
+    stop.tabIndex = -1; // the page's own focus order stays untouched
     stop.addEventListener("click", (event) => {
       if (event.isTrusted) window[bindingName]?.("stop");
     });
@@ -67,6 +79,14 @@
     root.append(element("div", "frame"), banner, pointer);
     document.documentElement.append(host);
 
+    // A page can remove the host or restyle it; the person's Stop button must survive both.
+    const guard = new MutationObserver(() => {
+      if (!host.isConnected) document.documentElement.append(host);
+      if (host.getAttribute("style") !== pinned) pin(); // only when the page changed it
+    });
+    guard.observe(document.documentElement, { childList: true });
+    guard.observe(host, { attributes: true });
+
     let position = null;
     let expiry = null;
     let savedIcons = null;
@@ -74,6 +94,7 @@
 
     function remove() {
       clearTimeout(expiry);
+      guard.disconnect();
       host.remove();
       if (iconMark) {
         iconMark.remove();
@@ -91,10 +112,12 @@
 
     const actions = {
       show() {
-        host.style.display = "block";
+        shown = true;
+        pin();
       },
       hide() {
-        host.style.display = "none";
+        shown = false;
+        pin();
       },
       label(text) {
         label.textContent = text || "";

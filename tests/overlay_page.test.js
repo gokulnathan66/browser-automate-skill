@@ -84,6 +84,15 @@ describe("page overlay", { skip: missing }, () => {
     assert.equal(await hostCount(), 0);
   });
 
+  it("stays visible against page styles and removal", async () => {
+    await page.addStyleTag({
+      content: "[data-browser-automate-overlay]{display:none!important;visibility:hidden!important;opacity:0!important}"
+    });
+    assert.notEqual(await findStop(), null);
+    await page.evaluate(() => document.querySelector("[data-browser-automate-overlay]").remove());
+    assert.equal(await hostCount(), 1);
+  });
+
   it("installs only once", async () => {
     await page.evaluate(install, options);
     assert.equal(await hostCount(), 1);
