@@ -76,9 +76,13 @@
         tab.children.delete(params.sessionId);
       } else if (method === "Page.javascriptDialogOpening") {
         tab.dialog = { type: params.type, message: params.message };
+        tab.dialogSession = sessionId; // the frame that must answer it
         tab.waiters.forEach((reject) => reject(tab.dialog));
       } else if (method === "Page.javascriptDialogClosed") {
         tab.dialog = null;
+        tab.dialogSession = undefined;
+      } else if (method === "Page.frameNavigated" && params.frame.id === tab.mainFrame) {
+        listeners.forEach((listener) => listener(tabId, "mainNavigated", {}));
       }
       debugLog.onEvent(tabId, method, params, { mainFrame: tab.mainFrame });
       listeners.forEach((listener) => listener(tabId, method, params));
@@ -101,8 +105,9 @@
         const tab = await attach(tabId);
         if (!tab.dialog) throw new Error("No dialog is open.");
         const { type, message } = tab.dialog;
-        await raw(tabId, "Page.handleJavaScriptDialog", { accept, promptText });
+        await raw(tabId, "Page.handleJavaScriptDialog", { accept, promptText }, tab.dialogSession);
         tab.dialog = null;
+        tab.dialogSession = undefined;
         return { dialog: { type, message }, accepted: accept };
       },
       onEvent: (listener) => listeners.push(listener),

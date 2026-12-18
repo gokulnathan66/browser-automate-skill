@@ -38,6 +38,13 @@ const sessions = BAOverlayState.createSessions({
   onExpire: (tabId) => endTab(tabId).catch(() => {})
 });
 
+// Resolves once the stopped tabs are known and stale overlays are gone. Nothing may act
+// on a page, or accept requests from the bridge, before then.
+const startup = Promise.resolve()
+  .then(() => restoreEnabledTabs())
+  .then(() => indicator.endAll())
+  .catch(console.error);
+
 function assertNotStopped(tabId) {
   if (sessions.isStopped(tabId)) throw new Error(STOPPED_MESSAGE);
 }
@@ -271,6 +278,7 @@ async function perform(action, params) {
 
 // Wraps each visible action in the on-page feedback and honours Stop.
 async function dispatch(action, params = {}) {
+  await startup; // stopped tabs must be known before anything touches a page
   const { tabId } = params;
   if (!Number.isInteger(tabId)) return perform(action, params);
   await requireEnabled(tabId);
@@ -288,7 +296,7 @@ async function dispatch(action, params = {}) {
 }
 
 function connect() {
-  if (!configured() || socket?.readyState === WebSocket.OPEN) return;
+  if (!configured() || socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING) return;
   clearTimeout(reconnectTimer);
   socket = new WebSocket(`ws://127.0.0.1:${CONFIG.port}`);
   socket.addEventListener("open", () => {
@@ -330,7 +338,7 @@ function connect() {
 
 function scheduleReconnect() {
   clearTimeout(reconnectTimer);
-  reconnectTimer = setTimeout(connect, 1500);
+  reconnectTimer = setTimeout(() => startup.then(connect), 1500);
 }
 
 chrome.action.onClicked.addListener((tab) => {
@@ -370,6 +378,8 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 
 session.onEvent((tabId, method, params) => {
   if (method === "detached") indicator.forget(tabId);
+  // Refs name elements of the old document; a new one must be read again.
+  if (method === "mainNavigated") reader.forget(tabId);
   if (method === "Runtime.bindingCalled" && params.name === indicator.stopBindingName) {
     stopTab(tabId).catch((error) => console.error(error));
   }
@@ -379,7 +389,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === KEEPALIVE_ALARM && socket?.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ type: "keepalive", at: Date.now() }));
   }
-  if (alarm.name === RECONNECT_ALARM && socket?.readyState !== WebSocket.OPEN) connect();
+  if (alarm.name === RECONNECT_ALARM && socket?.readyState !== WebSocket.OPEN) startup.then(connect);
 });
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -387,6 +397,4 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 });
 });
 
-restoreEnabledTabs()
-  .then(() => indicator.endAll())
-  .then(connect).catch(console.error);
+startup.then(connect).catch(console.error);

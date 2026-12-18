@@ -26,7 +26,7 @@
       if (ref) {
         const { point, info } = await reader.locate(tabId, ref);
         if (!point) throw new Error(`Element ${ref} is not visible.`);
-        return { point, info };
+        return { point, info, ref };
       }
       if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) {
         throw new Error("Provide an element ref or non-negative x and y coordinates.");
@@ -35,7 +35,8 @@
       if (x > viewport.width || y > viewport.height) {
         throw new Error(`Coordinates are outside the ${viewport.width}x${viewport.height} CSS-pixel viewport.`);
       }
-      return { point: { x, y }, info: await reader.hitTest(tabId, x, y) };
+      const { hit, ...info } = await reader.hitTest(tabId, x, y);
+      return { point: { x, y }, info, expected: hit };
     }
 
     async function evaluate(tabId, expression) {
@@ -45,9 +46,13 @@
 
     const click = (tabId, { ref, x, y, button = "left", count = 1, confirmed = false }) =>
       through(tabId, async () => {
-        const { point, info } = await resolve(tabId, { ref, x, y });
+        const target = await resolve(tabId, { ref, x, y });
+        const { point, info } = target;
         await indicator.pointTo(tabId, point.x, point.y);
-        if (BAGuard.clickNeedsConfirm(info) && !confirmed) return confirmation(info);
+        // The pointer glides for a moment; the page can change under it. Look again, then judge.
+        const now = await reader.verifyTarget(tabId, { ...target, point });
+        const risky = [info, now].find((candidate) => BAGuard.clickNeedsConfirm(candidate));
+        if (risky && !confirmed) return confirmation(risky);
         await mouse(tabId, "mouseMoved", point);
         for (let clickCount = 1; clickCount <= count; clickCount += 1) {
           await mouse(tabId, "mousePressed", point, { button, clickCount });
@@ -69,9 +74,13 @@
       through(tabId, async () => {
         const start = await resolve(tabId, from);
         const end = await resolve(tabId, to);
-        const risky = [start.info, end.info].find((info) => BAGuard.clickNeedsConfirm(info));
-        if (risky && !confirmed) return confirmation(risky);
         await indicator.pointTo(tabId, start.point.x, start.point.y);
+        const seen = [
+          await reader.verifyTarget(tabId, { ...start, point: start.point }),
+          await reader.verifyTarget(tabId, { ...end, point: end.point })
+        ];
+        const risky = [start.info, end.info, ...seen].find((info) => BAGuard.clickNeedsConfirm(info));
+        if (risky && !confirmed) return confirmation(risky);
         await mouse(tabId, "mouseMoved", start.point);
         await mouse(tabId, "mousePressed", start.point, { button: "left", clickCount: 1 });
         for (let step = 1; step <= 10; step += 1) {

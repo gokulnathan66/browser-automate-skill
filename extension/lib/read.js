@@ -52,6 +52,14 @@
 
   function createReader(session) {
     const refs = new Map(); // tabId -> Map(ref -> { sessionId, backendNodeId })
+    const names = new Map(); // tabId -> { next, byNode: Map("session:node" -> ref) }
+
+    // A ref keeps pointing at the same element until the page navigates, so a later
+    // snapshot (even from find) never silently re-aims an earlier ref at another control.
+    function namesFor(tabId) {
+      if (!names.has(tabId)) names.set(tabId, { next: 1 + Math.floor(Math.random() * 400), byNode: new Map() });
+      return names.get(tabId);
+    }
 
     async function call(tabId, sessionId, backendNodeId, fn, args = []) {
       const { object } = await session.send(tabId, "DOM.resolveNode", { backendNodeId }, sessionId);
@@ -61,7 +69,7 @@
         {
           objectId: object.objectId,
           functionDeclaration: fn.toString(),
-          arguments: args.map((value) => ({ value })),
+          arguments: args.map((value) => (value?.objectId ? value : { value })),
           returnByValue: true
         },
         sessionId
@@ -143,8 +151,8 @@
       }
     }
 
-    // What a real click at (x, y) would hit, following shadow roots and cross-origin frames.
-    async function hitTest(tabId, x, y, sessionId) {
+    // The node a real click at (x, y) would hit, following shadow roots and cross-origin frames.
+    async function hitNode(tabId, x, y, sessionId) {
       // Chrome hit-tests in page coordinates, so add how far this frame is scrolled.
       const { cssVisualViewport: view } = await session.send(tabId, "Page.getLayoutMetrics", {}, sessionId);
       const hit = await session.send(
@@ -158,12 +166,45 @@
       const child = [...tab.children].find(([, frame]) => frame.frameId === node.frameId);
       if (child && node.nodeName === "IFRAME") {
         const { model } = await session.send(tabId, "DOM.getBoxModel", { backendNodeId: hit.backendNodeId }, sessionId);
-        return hitTest(tabId, x - model.content[0], y - model.content[1], child[0]);
+        return hitNode(tabId, x - model.content[0], y - model.content[1], child[0]);
       }
-      return describe(tabId, { sessionId, backendNodeId: hit.backendNodeId });
+      return { sessionId, backendNodeId: hit.backendNodeId };
     }
 
-    // The element that has keyboard focus, in whichever frame holds it.
+    const hitTest = async (tabId, x, y) => {
+      const hit = await hitNode(tabId, x, y);
+      return { ...(await describe(tabId, hit)), hit };
+    };
+
+    // Runs in the page: is the node `target` this element, inside it, or the label of it?
+    function isWithin(target) {
+      for (let node = target; node; node = node.parentNode || node.host) {
+        if (node === this || node.control === this) return true;
+      }
+      return false;
+    }
+
+    // Right before the mouse acts: make sure what is under the point is still what was chosen.
+    // `ref` is checked by containment (the page may legitimately put a child on top);
+    // coordinates are checked against the node first found there.
+    async function verifyTarget(tabId, { ref, point, expected }) {
+      const hit = await hitNode(tabId, point.x, point.y);
+      let same;
+      if (ref) {
+        const node = entry(tabId, ref);
+        if (hit.sessionId === node.sessionId) {
+          const { object } = await session.send(tabId, "DOM.resolveNode", { backendNodeId: hit.backendNodeId }, hit.sessionId);
+          same = await call(tabId, node.sessionId, node.backendNodeId, isWithin, [{ objectId: object.objectId }]);
+        }
+      } else {
+        same = hit.sessionId === expected?.sessionId && hit.backendNodeId === expected?.backendNodeId;
+      }
+      if (!same) throw new Error(`${ref ? `Element ${ref}` : "That point"} is covered by something else; take a new snapshot.`);
+      return describe(tabId, hit);
+    }
+
+    // The element that has keyboard focus, in whichever frame holds it. Read from an
+    // isolated world, so a page cannot lie about it by overriding its own DOM methods.
     async function focused(tabId) {
       const tab = await session.attach(tabId);
       const expression = `(() => {
@@ -174,13 +215,33 @@
           else if (el.tagName === "IFRAME" && el.contentDocument?.activeElement) el = el.contentDocument.activeElement;
           else break;
         }
-        return el && el.tagName !== "IFRAME" ? el : null;
+        if (el?.tagName === "IFRAME" && !el.contentDocument) return "uninspectable";
+        return el;
       })()`;
-      for (const sessionId of [...tab.children.keys(), undefined]) {
-        const { result } = await session.send(tabId, "Runtime.evaluate", { expression }, sessionId);
+      const frames = [...[...tab.children].map(([sessionId, child]) => [sessionId, child.frameId]), [undefined, tab.mainFrame]];
+      for (const [sessionId, frameId] of frames) {
+        const world = await session
+          .send(tabId, "Page.createIsolatedWorld", { frameId, worldName: "browserAutomateFocus" }, sessionId)
+          .catch(() => null);
+        if (!world) continue;
+        const { result } = await session.send(
+          tabId,
+          "Runtime.evaluate",
+          { expression, contextId: world.executionContextId },
+          sessionId
+        );
+        if (result.value === "uninspectable") {
+          // A frame whose document we cannot read: refuse rather than guess it is harmless.
+          throw new Error("Cannot inspect which field has focus inside this frame; use a ref instead of a key press.");
+        }
         if (!result.objectId) continue;
-        const { node } = await session.send(tabId, "DOM.describeNode", { objectId: result.objectId }, sessionId);
-        return describe(tabId, { sessionId, backendNodeId: node.backendNodeId });
+        const described = await session.send(
+          tabId,
+          "Runtime.callFunctionOn",
+          { objectId: result.objectId, functionDeclaration: describeNode.toString(), returnByValue: true },
+          sessionId
+        );
+        return described.result.value;
       }
       return { tag: "body", type: "", text: "" };
     }
@@ -201,6 +262,8 @@
       });
       const map = new Map();
       const controls = [];
+      const naming = namesFor(tabId);
+      const kept = new Map();
       for (let start = 0; start < wanted.length && controls.length < MAX_CONTROLS; start += 20) {
         const batch = await Promise.all(
           wanted.slice(start, start + 20).map(async (n) => {
@@ -217,7 +280,10 @@
         for (const item of batch) {
           if (!item || controls.length >= MAX_CONTROLS) continue;
           const { node, n, info, bounds } = item;
-          const ref = `e${controls.length + 1}`;
+          const key = `${node.sessionId || ""}:${node.backendNodeId}`;
+          let ref = naming.byNode.get(key);
+          if (!ref) ref = `e${naming.next++}`;
+          kept.set(key, ref);
           map.set(ref, node);
           controls.push({
             ref,
@@ -233,6 +299,7 @@
           });
         }
       }
+      naming.byNode = kept;
       refs.set(tabId, map);
       const { url, title } = await session.tabInfo(tabId);
       return { url, title, text: textOf(nodes).slice(0, PAGE_TEXT), controls };
@@ -242,6 +309,7 @@
       snapshot,
       locate,
       hitTest,
+      verifyTarget,
       focused,
       call,
       async text(tabId, offset = 0, length = 20_000) {
@@ -251,7 +319,10 @@
       async find(tabId, query) {
         return { matches: findMatches((await snapshot(tabId)).controls, query) };
       },
-      forget: (tabId) => void refs.delete(tabId)
+      forget: (tabId) => {
+        refs.delete(tabId);
+        names.delete(tabId);
+      }
     };
   }
 
