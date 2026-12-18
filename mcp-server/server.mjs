@@ -5,6 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { connectBridge } from "../bridge/mcp-client.mjs";
 import { loadConfig } from "../bridge/config.mjs";
+import { createRecorder } from "./recording.mjs";
 
 const config = loadConfig();
 let bridge;
@@ -13,6 +14,22 @@ try {
 } catch (error) {
   console.error(`[browser-automate] ${error.message}`);
   process.exit(1);
+}
+
+const recorder = createRecorder();
+// Actions that change what is on screen, and so earn a frame while recording.
+const RECORDED = new Set([
+  "browser_click", "browser_hover", "browser_drag", "browser_fill", "browser_type",
+  "browser_select_option", "browser_press_key", "browser_upload", "browser_navigate", "browser_scroll"
+]);
+
+async function recordFrame(tabId) {
+  if (!recorder.recording(tabId)) return;
+  try {
+    recorder.add(tabId, (await bridge.request("frame", { tabId })).data);
+  } catch {
+    // A missed frame must not fail the action.
+  }
 }
 
 const server = new McpServer({
@@ -46,7 +63,9 @@ function failure(error) {
 function browserTool(name, definition, handler) {
   server.registerTool(name, definition, async (args) => {
     try {
-      return await handler(args);
+      const result = await handler(args);
+      if (RECORDED.has(name)) await recordFrame(args.tabId);
+      return result;
     } catch (error) {
       return failure(error);
     }
@@ -68,7 +87,7 @@ browserTool(
   "browser_tabs",
   {
     description:
-      "List controllable Chrome tabs. A tab must show enabled=true before any action; the user enables it by clicking the Browser Automate extension icon in that tab.",
+      "List controllable Chrome tabs. Every http and https tab is controllable. If the user presses Stop on a tab, actions there fail until the user resumes it from the extension icon; do not work around it.",
     inputSchema: {},
     annotations: { readOnlyHint: true }
   },
@@ -79,7 +98,7 @@ browserTool(
   "browser_snapshot",
   {
     description:
-      "Read the visible text and interactive controls in an explicitly enabled Chrome tab. Returns short element refs used by other tools.",
+      "Read the visible text and interactive controls in a Chrome tab. Returns short element refs used by other tools.",
     inputSchema: { tabId: z.number().int() },
     annotations: { readOnlyHint: true }
   },
@@ -96,17 +115,19 @@ browserTool(
       ref: z.string().min(1).optional(),
       x: z.number().nonnegative().optional(),
       y: z.number().nonnegative().optional(),
+      button: z.enum(["left", "right", "middle"]).optional(),
+      count: z.number().int().min(1).max(3).optional(),
       confirmed: z.boolean().optional().default(false)
     }
   },
-  async ({ tabId, ref, x, y, confirmed }) => {
+  async ({ tabId, ref, x, y, button, count, confirmed }) => {
     if (!ref && (x === undefined || y === undefined)) {
       return failure(new Error("Provide either ref or both x and y."));
     }
     if (ref && (x !== undefined || y !== undefined)) {
       return failure(new Error("Provide a ref or coordinates, not both."));
     }
-    return text(await bridge.request("click", { tabId, ref, x, y, confirmed }));
+    return text(await bridge.request("click", { tabId, ref, x, y, button, count, confirmed }));
   }
 );
 
@@ -158,13 +179,14 @@ browserTool(
   "browser_press_key",
   {
     description:
-      "Press a navigation key in the enabled Chrome tab. Supported keys include Enter, Tab, Escape, arrows, Backspace, Delete, Home, End, PageUp, PageDown, and Space.",
+      "Press a key in a Chrome tab: Enter, Tab, Escape, arrows, Backspace, Delete, Home, End, PageUp, PageDown, Space, or a combination such as Meta+a. Enter or Space that would submit or activate a risky control needs confirmed=true after the user confirms.",
     inputSchema: {
       tabId: z.number().int(),
-      key: z.string().min(1)
+      key: z.string().min(1),
+      confirmed: z.boolean().optional().default(false)
     }
   },
-  async ({ tabId, key }) => text(await bridge.request("press", { tabId, key }))
+  async ({ tabId, key, confirmed }) => text(await bridge.request("press", { tabId, key, confirmed }))
 );
 
 browserTool(
@@ -185,7 +207,7 @@ browserTool(
 browserTool(
   "browser_navigate",
   {
-    description: "Navigate an explicitly enabled Chrome tab to an http or https URL.",
+    description: "Navigate a Chrome tab to an http or https URL.",
     inputSchema: {
       tabId: z.number().int(),
       url: z.string().url()
@@ -197,20 +219,21 @@ browserTool(
 browserTool(
   "browser_scroll",
   {
-    description: "Scroll an enabled tab vertically by a signed pixel amount.",
+    description: "Scroll a tab, or the scrollable area holding ref, by signed pixel amounts.",
     inputSchema: {
       tabId: z.number().int(),
-      deltaY: z.number().int().min(-10000).max(10000)
+      deltaY: z.number().int().min(-10000).max(10000).optional(),
+      deltaX: z.number().int().min(-10000).max(10000).optional(),
+      ref: z.string().min(1).optional()
     }
   },
-  async ({ tabId, deltaY }) =>
-    text(await bridge.request("scroll", { tabId, deltaY }))
+  async (args) => text(await bridge.request("scroll", args))
 );
 
 browserTool(
   "browser_screenshot",
   {
-    description: "Capture the visible viewport of an explicitly enabled Chrome tab.",
+    description: "Capture the visible viewport of a Chrome tab.",
     inputSchema: { tabId: z.number().int() },
     annotations: { readOnlyHint: true }
   },
@@ -231,6 +254,76 @@ browserTool(
         { type: "text", text: JSON.stringify(metadata, null, 2) }
       ]
     };
+  }
+);
+
+const tabId = z.number().int();
+const point = {
+  ref: z.string().min(1).optional(),
+  x: z.number().nonnegative().optional(),
+  y: z.number().nonnegative().optional()
+};
+
+// Tools that pass their arguments straight to the extension action of the same job.
+function forward(name, action, description, inputSchema, readOnly = false) {
+  browserTool(
+    name,
+    { description, inputSchema, ...(readOnly && { annotations: { readOnlyHint: true } }) },
+    async (args) => text(await bridge.request(action, args))
+  );
+}
+
+forward("browser_get_text", "get_text", "Read all text of the page and its frames, 20000 characters at a time.", { tabId, offset: z.number().int().nonnegative().optional() }, true);
+forward("browser_find", "find", "Find controls whose role, name or value contain every word of the query. Returns refs.", { tabId, query: z.string().min(1) }, true);
+forward("browser_hover", "hover", "Hover over a ref or coordinates.", { tabId, ...point });
+forward("browser_drag", "drag", "Drag from one ref or point to another. Risky endpoints need confirmed=true after the user confirms.", { tabId, from: z.object(point), to: z.object(point), confirmed: z.boolean().optional() });
+forward("browser_wait", "wait", "Wait up to 10000 ms, or until text appears on the page.", { tabId, ms: z.number().int().min(0).max(10000).optional(), text: z.string().min(1).optional() }, true);
+forward("browser_tab_open", "tab_open", "Open a new tab at an http or https URL.", { url: z.string().url() });
+forward("browser_tab_close", "tab_close", "Close a tab. Tabs the agent did not open need confirmed=true after the user confirms.", { tabId, confirmed: z.boolean().optional() });
+forward("browser_tab_switch", "tab_switch", "Bring a tab to the front.", { tabId });
+forward("browser_resize", "resize", "Resize the window holding a tab.", { tabId, width: z.number().int().min(320).max(4000), height: z.number().int().min(240).max(3000) });
+forward("browser_dialog", "dialog", "Answer an open alert, confirm or prompt. accept=true needs confirmed=true after the user confirms.", { tabId, accept: z.boolean(), promptText: z.string().optional(), confirmed: z.boolean().optional() });
+forward("browser_console", "console", "Read console messages and errors since the agent first touched the tab.", { tabId, filter: z.string().optional() }, true);
+forward("browser_network", "network", "Read network requests since the agent first touched the tab. Credentials are redacted.", { tabId, filter: z.string().optional() }, true);
+forward("browser_javascript", "javascript", "Run JavaScript in the page. Off unless the person enabled it in the extension options; never try to work around that.", { tabId, code: z.string().min(1) });
+
+function image(result, extra) {
+  return {
+    content: [
+      { type: "image", data: result.data, mimeType: result.mimeType },
+      { type: "text", text: JSON.stringify(extra, null, 2) }
+    ]
+  };
+}
+
+browserTool(
+  "browser_zoom",
+  {
+    description: "Capture a region of the viewport, in CSS pixels, at twice the detail.",
+    inputSchema: {
+      tabId,
+      x: z.number().nonnegative(),
+      y: z.number().nonnegative(),
+      width: z.number().positive(),
+      height: z.number().positive()
+    },
+    annotations: { readOnlyHint: true }
+  },
+  async (args) => image(await bridge.request("zoom", args), { region: args })
+);
+
+browserTool(
+  "browser_record",
+  {
+    description:
+      "Record a task as a GIF. start before acting; stop saves it. path must be an absolute path to a new .gif file, and defaults to the temporary directory.",
+    inputSchema: { tabId, action: z.enum(["start", "stop"]), path: z.string().min(1).optional() }
+  },
+  async ({ tabId: id, action, path: file }) => {
+    if (action === "stop") return text(recorder.save(id, file));
+    recorder.start(id);
+    await recordFrame(id);
+    return text({ recording: id });
   }
 );
 

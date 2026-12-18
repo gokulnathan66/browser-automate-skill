@@ -15,7 +15,8 @@ Discover the local `browser-automate` MCP server and call `browser_status`, then
 
 - If the extension is disconnected, ask the user to keep Chrome running and verify the unpacked Browser Automate Bridge extension is loaded.
 - Http and https tabs are enabled automatically. `chrome://` pages, the extensions page, and other browser-internal pages cannot be controlled.
-- Reload the unpacked extension after changing `extension/service-worker.js`. Chrome does not pick up that file until the extension is reloaded.
+- Reload the unpacked extension after changing anything under `extension/`. Chrome does not pick up changes until then.
+- If a tool reports that the person stopped the agent, stop working on that tab and tell them. Only they can resume it, from the extension icon.
 
 ### 2. Verify the account and host
 
@@ -35,6 +36,10 @@ and viewport metadata to convert image pixels to CSS-viewport coordinates, then 
 `browser_click` with `x` and `y`. Never guess coordinates from an old screenshot.
 
 Take a new snapshot after navigation, modal changes, or DOM updates because old refs can become stale.
+
+Other tools: `browser_get_text`, `browser_find`, `browser_hover`, `browser_drag`, `browser_zoom`, `browser_wait`, `browser_tab_open`, `browser_tab_close`, `browser_tab_switch`, `browser_resize`, `browser_dialog`, `browser_console`, `browser_network`, `browser_record`, and `browser_javascript` (only if the person enabled it; never work around it).
+
+Some chat boxes send on a plain Enter and are not detected. Confirm with the person before pressing Enter in a message box.
 
 ### 4. Confirmation boundary
 
