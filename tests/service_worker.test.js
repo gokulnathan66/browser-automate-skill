@@ -45,7 +45,8 @@ function load() {
     }
   };
   vm.runInContext(fs.readFileSync(path.join(root, "service-worker.js"), "utf8"), context, { filename: "service-worker.js" });
-  return { context, sockets, alarmHandlers, releaseStorage };
+  const run = (code) => vm.runInContext(code, context);
+  return { context, sockets, alarmHandlers, releaseStorage, run };
 }
 
 describe("service worker startup", () => {
@@ -64,5 +65,19 @@ describe("service worker startup", () => {
     await pending;
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(sockets.length, 1);
+  });
+});
+
+describe("extension icon", () => {
+  it("stops a tab that is being worked on, and resumes a stopped one", async () => {
+    const { releaseStorage, run } = load();
+    releaseStorage();
+    await run("startup");
+    const tab = { id: 5, url: "https://a.test/" };
+    run("sessions.begin(5)");
+    await run(`toggleTab(${JSON.stringify(tab)})`);
+    assert.equal(run("sessions.isStopped(5)"), true, "first click should stop the working tab");
+    await run(`toggleTab(${JSON.stringify(tab)})`);
+    assert.equal(run("sessions.isStopped(5)"), false, "second click should resume it");
   });
 });

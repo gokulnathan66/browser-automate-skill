@@ -138,7 +138,9 @@ async function toggleTab(tab) {
   if (!isHttpTab(tab)) return;
   enabledTabs.add(tab.id);
   await persistEnabledTabs();
-  await resumeTab(tab.id);
+  // The icon is the person's own control: it stops a tab being worked on, and resumes a stopped one.
+  if (sessions.isActive(tab.id)) await stopTab(tab.id);
+  else await resumeTab(tab.id);
 }
 
 async function listTabs() {
