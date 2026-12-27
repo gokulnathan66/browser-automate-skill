@@ -1,5 +1,9 @@
 import crypto from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
+import { chooseProfile } from "./route.mjs";
+
+const NOT_CONNECTED =
+  "Chrome extension is not connected. Load the unpacked extension, then keep Chrome running.";
 
 export class ExtensionBridge {
   constructor(config, options = {}) {
@@ -8,10 +12,12 @@ export class ExtensionBridge {
     this.idleShutdownMs = options.idleShutdownMs || 0;
     this.onIdle = options.onIdle || null;
     this.server = null;
-    this.client = null;
+    this.heartbeatMs = options.heartbeatMs || 10_000;
+    this.heartbeat = null;
+    this.profiles = new Map(); // instance id -> { socket, id, label, version, connectedAt }
+    this.owners = new Map(); // tab id -> ids of the profiles that reported it
     this.mcpClients = new Set();
     this.pending = new Map();
-    this.connectionInfo = null;
     this.idleTimer = null;
   }
 
@@ -35,11 +41,13 @@ export class ExtensionBridge {
     const address = this.server.address();
     const port = typeof address === "object" && address ? address.port : this.config.port;
     console.error(`[browser-automate] bridge listening on 127.0.0.1:${port}`);
+    this.heartbeat = setInterval(() => this.#checkAlive(), this.heartbeatMs);
+    this.heartbeat.unref?.();
     this.#noteMcpClients();
   }
 
   connected() {
-    return Boolean(this.client && this.client.readyState === WebSocket.OPEN);
+    return this.profiles.size > 0;
   }
 
   status() {
@@ -47,44 +55,123 @@ export class ExtensionBridge {
       listening: Boolean(this.server),
       connected: this.connected(),
       mcpClients: this.mcpClients.size,
-      client: this.connectionInfo
+      profiles: [...this.profiles.values()].map(({ socket, ...info }) => info)
     };
   }
 
   async request(action, params = {}) {
-    if (!this.connected()) {
-      throw new Error(
-        "Chrome extension is not connected. Load the unpacked extension, then keep Chrome running."
-      );
-    }
+    if (!this.connected()) throw new Error(NOT_CONNECTED);
+    const { profile: requested, ...rest } = params;
+    if (action === "list_tabs") return this.#listTabs();
 
-    const id = crypto.randomUUID();
+    const id = chooseProfile({
+      action,
+      tabId: rest.tabId,
+      requested,
+      connected: [...this.profiles.values()].map(({ id, label }) => ({ id, label })),
+      owners: [...(this.owners.get(rest.tabId) || [])]
+    });
+    const name = this.#nameOf(id);
+    const result = await this.#send(id, action, rest);
+    if (action !== "tab_open") return result;
+    this.#claim(result.tabId, id);
+    return { ...result, profile: name };
+  }
+
+  async close() {
+    clearTimeout(this.idleTimer);
+    clearInterval(this.heartbeat);
+    this.#failPending("Browser Automate bridge closed.");
+    for (const socket of this.mcpClients) socket.close(1001, "Bridge shutting down");
+    this.mcpClients.clear();
+    for (const { socket } of this.profiles.values()) socket.close(1001, "Bridge shutting down");
+    this.profiles.clear();
+    if (!this.server) return;
+    await new Promise((resolve) => this.server.close(resolve));
+    this.server = null;
+  }
+
+  async #listTabs() {
+    const ids = [...this.profiles.keys()];
+    const names = ids.map((id) => this.#nameOf(id));
+    const lists = await Promise.all(ids.map((id) => this.#send(id, "list_tabs", {})));
+    return lists.flatMap((tabs, index) => {
+      const id = ids[index];
+      for (const owners of this.owners.values()) owners.delete(id);
+      return tabs.map((tab) => {
+        this.#claim(tab.id, id);
+        return { ...tab, profile: names[index] };
+      });
+    });
+  }
+
+  #claim(tabId, id) {
+    if (!this.owners.has(tabId)) this.owners.set(tabId, new Set());
+    this.owners.get(tabId).add(id);
+  }
+
+  #nameOf(id) {
+    return this.profiles.get(id)?.label || id.slice(0, 8);
+  }
+
+  #send(id, action, params) {
+    const socket = this.profiles.get(id)?.socket;
+    if (socket?.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error("That Chrome profile is not connected."));
+    }
+    const requestId = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.pending.delete(id);
+        this.pending.delete(requestId);
         reject(new Error(`Browser action timed out: ${action}`));
       }, this.requestTimeoutMs);
 
-      this.pending.set(id, { resolve, reject, timer });
-      this.client.send(JSON.stringify({ type: "request", id, action, params }), (error) => {
+      this.pending.set(requestId, { resolve, reject, timer, socket });
+      socket.send(JSON.stringify({ type: "request", id: requestId, action, params }), (error) => {
         if (!error) return;
         clearTimeout(timer);
-        this.pending.delete(id);
+        this.pending.delete(requestId);
         reject(error);
       });
     });
   }
 
-  async close() {
-    clearTimeout(this.idleTimer);
-    this.#failPending("Browser Automate bridge closed.");
-    for (const socket of this.mcpClients) socket.close(1001, "Bridge shutting down");
-    this.mcpClients.clear();
-    if (this.client) this.client.close(1001, "Bridge shutting down");
-    if (!this.server) return;
-    await new Promise((resolve) => this.server.close(resolve));
-    this.server = null;
-    this.client = null;
+  #register(socket, message) {
+    // An extension that has not been reloaded sends no id; give it its own slot so it evicts nobody.
+    const id = String(message.instanceId || crypto.randomUUID());
+    const previous = this.profiles.get(id)?.socket;
+    this.profiles.set(id, {
+      socket,
+      id,
+      label: String(message.label || ""),
+      version: message.client?.version || "",
+      connectedAt: new Date().toISOString()
+    });
+    if (previous && previous !== socket) {
+      this.#failPending("Chrome extension connection was replaced.", previous);
+      previous.close(1001, "Replaced by a new connection from the same profile");
+    }
+    socket.isAlive = true;
+    socket.on("pong", () => (socket.isAlive = true));
+  }
+
+  #drop(socket) {
+    for (const [id, profile] of this.profiles) {
+      if (profile.socket === socket) this.profiles.delete(id);
+    }
+    this.#failPending("Chrome extension disconnected.", socket);
+  }
+
+  #checkAlive() {
+    for (const { socket } of this.profiles.values()) {
+      if (!socket.isAlive) {
+        this.#drop(socket);
+        socket.terminate();
+        continue;
+      }
+      socket.isAlive = false;
+      socket.ping();
+    }
   }
 
   #handleConnection(socket, request) {
@@ -131,31 +218,19 @@ export class ExtensionBridge {
         }
         authenticated = true;
         clearTimeout(authTimer);
-        if (this.client && this.client !== socket) {
-          this.client.close(1001, "Replaced by a new extension connection");
-        }
-        this.client = socket;
-        this.connectionInfo = {
-          name: message.client?.name || "chrome-extension",
-          version: message.client?.version || "",
-          connectedAt: new Date().toISOString()
-        };
+        this.#register(socket, message);
         socket.send(JSON.stringify({ type: "ready" }));
         return;
       }
 
       if (message.type === "response" && message.id) {
-        this.#settle(message);
+        this.#settle(socket, message);
       }
     });
 
     socket.on("close", () => {
       clearTimeout(authTimer);
-      if (this.client === socket) {
-        this.client = null;
-        this.connectionInfo = null;
-        this.#failPending("Chrome extension disconnected.");
-      }
+      this.#drop(socket);
     });
   }
 
@@ -209,93 +284,39 @@ export class ExtensionBridge {
     socket.on("close", () => {
       clearTimeout(authTimer);
       this.mcpClients.delete(socket);
-      for (const [id, pending] of this.pending) {
-        if (pending.mcpSocket !== socket) continue;
-        clearTimeout(pending.timer);
-        this.pending.delete(id);
-      }
       this.#noteMcpClients();
     });
   }
 
-  #forwardToExtension(mcpSocket, message) {
-    if (!this.connected()) {
-      mcpSocket.send(
-        JSON.stringify({
-          type: "response",
-          id: message.id,
-          ok: false,
-          error:
-            "Chrome extension is not connected. Load the unpacked extension, then keep Chrome running."
-        })
-      );
-      return;
+  async #forwardToExtension(mcpSocket, message) {
+    let reply;
+    try {
+      reply = { ok: true, result: await this.request(message.action, message.params || {}) };
+    } catch (error) {
+      reply = { ok: false, error: error.message };
     }
-
-    const id = crypto.randomUUID();
-    const timer = setTimeout(() => {
-      this.pending.delete(id);
-      if (mcpSocket.readyState === WebSocket.OPEN) {
-        mcpSocket.send(
-          JSON.stringify({
-            type: "response",
-            id: message.id,
-            ok: false,
-            error: `Browser action timed out: ${message.action}`
-          })
-        );
-      }
-    }, this.requestTimeoutMs);
-    this.pending.set(id, { timer, mcpSocket, clientId: message.id });
-    this.client.send(
-      JSON.stringify({
-        type: "request",
-        id,
-        action: message.action,
-        params: message.params || {}
-      })
-    );
+    if (mcpSocket.readyState !== WebSocket.OPEN) return;
+    mcpSocket.send(JSON.stringify({ type: "response", id: message.id, ...reply }));
   }
 
-  #settle(message) {
+  // Only the connection a request was sent on may answer it.
+  #settle(socket, message) {
     const pending = this.pending.get(message.id);
-    if (!pending) return;
+    if (!pending || pending.socket !== socket) return;
     clearTimeout(pending.timer);
     this.pending.delete(message.id);
-    if (pending.mcpSocket) {
-      if (pending.mcpSocket.readyState !== WebSocket.OPEN) return;
-      pending.mcpSocket.send(
-        JSON.stringify({
-          type: "response",
-          id: pending.clientId,
-          ok: Boolean(message.ok),
-          result: message.result,
-          error: message.error
-        })
-      );
-      return;
-    }
     if (message.ok) pending.resolve(message.result);
     else pending.reject(new Error(message.error || "Browser action failed."));
   }
 
-  #failPending(error) {
-    for (const pending of this.pending.values()) {
+  // Fails everything in flight, or only what was sent on one connection.
+  #failPending(error, socket) {
+    for (const [id, pending] of this.pending) {
+      if (socket && pending.socket !== socket) continue;
       clearTimeout(pending.timer);
-      if (pending.mcpSocket && pending.mcpSocket.readyState === WebSocket.OPEN) {
-        pending.mcpSocket.send(
-          JSON.stringify({
-            type: "response",
-            id: pending.clientId,
-            ok: false,
-            error
-          })
-        );
-      } else if (pending.reject) {
-        pending.reject(new Error(error));
-      }
+      this.pending.delete(id);
+      pending.reject(new Error(error));
     }
-    this.pending.clear();
   }
 
   #noteMcpClients() {

@@ -17,6 +17,12 @@ Cursor opens one MCP client per window. Those clients share `127.0.0.1:32145`; o
 - If extension code or the pairing token changed, click **Reload** on the extension.
 - Run `npm run setup` again only when config is missing; use `-- --rotate` only when intentionally rotating the token.
 
+## Several Chrome profiles
+
+- **An action is refused for a tab:** call `browser_tabs` again. The bridge only acts on tabs a connected profile has reported, and forgets them when it restarts.
+- **`browser_tab_open` asks for a profile:** pass the label or id shown by `browser_status`. Set labels on each profile's extension **Options** page.
+- **Connection keeps dropping (`connectedAt` keeps changing) or `No tab with id`:** an older extension or bridge is still running. Reload the extension in every profile and restart the bridge.
+
 ## Tab is listed but disabled
 
 Open the target tab and click the Browser Automate extension icon. The badge must say **ON**. Tools cannot bypass this user gesture.

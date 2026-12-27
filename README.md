@@ -6,7 +6,7 @@ Control explicitly approved tabs in your **real, signed-in Chrome** from Cursor.
 Every Cursor window → MCP client → one loopback bridge → Chrome extension → enabled tab
 ```
 
-The bridge is a single background process. Cursor windows attach to it; they do not each open the port. Every http and https tab is controllable. Browser-internal pages such as `chrome://extensions` are not. The previous temporary-profile Playwright workflow remains available as a fallback.
+The bridge is a single background process. Cursor windows attach to it; they do not each open the port. The extension can be loaded in several Chrome profiles at once: each keeps its own connection, and every tab action goes to the profile that owns the tab. Every http and https tab is controllable. Browser-internal pages such as `chrome://extensions` are not. The previous temporary-profile Playwright workflow remains available as a fallback.
 
 ## Install
 
@@ -36,6 +36,12 @@ One Chrome step remains manual:
 4. Ask Cursor to use `/browser-automate`.
 
 The server exposes status, tab listing, snapshots, clicks, fills, typing, selects, key presses, uploads, navigation, scrolling, and screenshots. Clicks can use stable DOM refs or screenshot-grounded CSS coordinates for custom controls and canvases. Refresh the snapshot or screenshot after page or modal changes.
+
+## Several Chrome profiles
+
+Load the extension in each profile, then give each a label under its **Options** page. `browser_status` lists the connected profiles and `browser_tabs` names the profile of every tab.
+
+With more than one profile connected, `browser_tab_open` needs `profile` (the label or id). A tab action is refused, never redirected, if no profile has reported the tab or its owner is disconnected. Call `browser_tabs` again after the bridge restarts.
 
 ## Seeing and stopping the agent
 

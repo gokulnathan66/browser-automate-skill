@@ -11,12 +11,13 @@ function load() {
   let releaseStorage;
   const held = new Promise((resolve) => (releaseStorage = resolve));
   const sockets = [];
+  const stored = {};
   const listener = () => ({ addListener: () => {} });
   const alarmHandlers = [];
   const chrome = {
     storage: {
       session: { get: async () => (await held, {}), set: async () => {} },
-      local: { get: async () => ({}) }
+      local: { get: async () => ({ ...stored }), set: async (values) => void Object.assign(stored, values) }
     },
     tabs: {
       query: async () => [], get: async () => ({}),
@@ -32,7 +33,7 @@ function load() {
     runtime: { onInstalled: listener() }
   };
   const context = vm.createContext({
-    chrome, console, setTimeout, clearTimeout, Promise,
+    chrome, console, setTimeout, clearTimeout, Promise, crypto,
     WebSocket: class { static CONNECTING = 0; static OPEN = 1; constructor(url) { sockets.push(url); this.readyState = 0; } addEventListener() {} close() {} },
     BROWSER_AUTOMATE_CONFIG: { port: 4455, token: "t".repeat(40) }
   });
@@ -79,5 +80,16 @@ describe("extension icon", () => {
     assert.equal(run("sessions.isStopped(5)"), true, "first click should stop the working tab");
     await run(`toggleTab(${JSON.stringify(tab)})`);
     assert.equal(run("sessions.isStopped(5)"), false, "second click should resume it");
+  });
+});
+
+describe("profile identity", () => {
+  it("keeps one instance id per profile across worker restarts", async () => {
+    const { releaseStorage, run } = load();
+    releaseStorage();
+    const first = await run("identity()");
+    const again = await run("identity()");
+    assert.match(first.instanceId, /^[0-9a-f-]{36}$/);
+    assert.equal(again.instanceId, first.instanceId);
   });
 });

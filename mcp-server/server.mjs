@@ -76,7 +76,7 @@ browserTool(
   "browser_status",
   {
     description:
-      "Check whether the Browser Automate Chrome extension is connected to the local bridge.",
+      "Check which Chrome profiles have the Browser Automate extension connected to the local bridge.",
     inputSchema: {},
     annotations: { readOnlyHint: true }
   },
@@ -87,7 +87,7 @@ browserTool(
   "browser_tabs",
   {
     description:
-      "List controllable Chrome tabs. Every http and https tab is controllable. If the user presses Stop on a tab, actions there fail until the user resumes it from the extension icon; do not work around it.",
+      "List controllable tabs from every connected Chrome profile; each tab names its profile. Tab actions go to the profile that owns the tab, so list tabs before using a tabId. Every http and https tab is controllable. If the user presses Stop on a tab, actions there fail until the user resumes it from the extension icon; do not work around it.",
     inputSchema: {},
     annotations: { readOnlyHint: true }
   },
@@ -278,7 +278,7 @@ forward("browser_find", "find", "Find controls whose role, name or value contain
 forward("browser_hover", "hover", "Hover over a ref or coordinates.", { tabId, ...point });
 forward("browser_drag", "drag", "Drag from one ref or point to another. Risky endpoints need confirmed=true after the user confirms.", { tabId, from: z.object(point), to: z.object(point), confirmed: z.boolean().optional() });
 forward("browser_wait", "wait", "Wait up to 10000 ms, or until text appears on the page.", { tabId, ms: z.number().int().min(0).max(10000).optional(), text: z.string().min(1).optional() }, true);
-forward("browser_tab_open", "tab_open", "Open a new tab at an http or https URL.", { url: z.string().url() });
+forward("browser_tab_open", "tab_open", "Open a new tab at an http or https URL. With more than one Chrome profile connected, name one in profile; ask the person which if unclear.", { url: z.string().url(), profile: z.string().min(1).optional() });
 forward("browser_tab_close", "tab_close", "Close a tab. Tabs the agent did not open need confirmed=true after the user confirms.", { tabId, confirmed: z.boolean().optional() });
 forward("browser_tab_switch", "tab_switch", "Bring a tab to the front.", { tabId });
 forward("browser_resize", "resize", "Resize the window holding a tab.", { tabId, width: z.number().int().min(320).max(4000), height: z.number().int().min(240).max(3000) });

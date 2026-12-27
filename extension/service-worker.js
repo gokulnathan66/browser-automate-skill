@@ -297,33 +297,44 @@ async function dispatch(action, params = {}) {
   }
 }
 
+// Each Chrome profile has its own storage, so this id survives worker restarts and differs per profile.
+async function identity() {
+  const { instanceId, profileLabel = "" } = await chrome.storage.local.get(["instanceId", "profileLabel"]);
+  const id = instanceId || crypto.randomUUID();
+  if (!instanceId) await chrome.storage.local.set({ instanceId: id });
+  return { instanceId: id, label: profileLabel };
+}
+
 function connect() {
   if (!configured() || socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING) return;
   clearTimeout(reconnectTimer);
-  socket = new WebSocket(`ws://127.0.0.1:${CONFIG.port}`);
-  socket.addEventListener("open", () => {
-    socket.send(
+  const ws = new WebSocket(`ws://127.0.0.1:${CONFIG.port}`);
+  socket = ws;
+  ws.addEventListener("open", async () => {
+    const profile = await identity();
+    ws.send(
       JSON.stringify({
         type: "hello",
         token: CONFIG.token,
+        ...profile,
         client: { name: "browser-automate-extension", version: "0.1.0" }
       })
     );
   });
-  socket.addEventListener("message", async (event) => {
+  ws.addEventListener("message", async (event) => {
     let message;
     try {
       message = JSON.parse(event.data);
       if (message.type === "ping") {
-        socket.send(JSON.stringify({ type: "pong", at: Date.now() }));
+        ws.send(JSON.stringify({ type: "pong", at: Date.now() }));
         return;
       }
       if (message.type !== "request" || !message.id) return;
       const result = await dispatch(message.action, message.params);
-      socket.send(JSON.stringify({ type: "response", id: message.id, ok: true, result }));
+      ws.send(JSON.stringify({ type: "response", id: message.id, ok: true, result }));
     } catch (error) {
-      if (message?.id && socket?.readyState === WebSocket.OPEN) {
-        socket.send(
+      if (message?.id && ws.readyState === WebSocket.OPEN) {
+        ws.send(
           JSON.stringify({
             type: "response",
             id: message.id,
@@ -334,8 +345,8 @@ function connect() {
       }
     }
   });
-  socket.addEventListener("close", scheduleReconnect);
-  socket.addEventListener("error", () => socket?.close());
+  ws.addEventListener("close", scheduleReconnect);
+  ws.addEventListener("error", () => ws.close());
 }
 
 function scheduleReconnect() {
@@ -397,6 +408,11 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
   chrome.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 });
+});
+
+// A new label only reaches the bridge in a new hello.
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === "local" && changes.profileLabel) socket?.close();
 });
 
 startup.then(connect).catch(console.error);
