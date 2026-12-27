@@ -3,3 +3,6 @@ node_modules/
 *.png
 .playwright-mcp/
 extension/config.js
+.superpowers/
+.env
+.env.*

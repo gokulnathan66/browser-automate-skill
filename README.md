@@ -16,7 +16,7 @@ cd browser-automate-skill
 ./install.sh
 ```
 
-Requirements: macOS, Google Chrome 116+, Cursor, Node 18+, and Chrome Developer mode.
+Requirements: macOS, Google Chrome 125+, Cursor, Node 18+, and Chrome Developer mode.
 
 The installer installs dependencies, generates a private pairing token, configures Cursor's `browser-automate` MCP server without removing existing servers, and links the skill.
 
